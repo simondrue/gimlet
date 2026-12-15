@@ -32,7 +32,7 @@ JOBS="$CONF_DIR/jobs"         # the job list from the last menu refresh
 MOUNT="$HOME/GenomeDK"
 CODE=$(command -v code || echo "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
 
-GREEN="#34C759" ORANGE="#FF9500" GREY="#8E8E93" RED="#FF3B30"
+GREEN="#34C759" GREY="#8E8E93" RED="#FF3B30"
 
 # Takes the menu line and the terminal message.
 settings_error() {
@@ -85,14 +85,14 @@ refresh() {
 }
 
 # Menu bar pill with a coloured dot, as SwiftBar image params for light and dark menu bars.
-# Images are drawn once per text and colour, then reused.
+# Images are drawn once per job counts and colour, then reused.
 pill() {
-    local text=$1 dot=$2 file mode fg images=""
+    local running=$1 pending=$2 dot=$3 file mode fg images=""
     mkdir -p "$CONF_DIR/icons"
     for mode in light dark; do
         [ $mode = light ] && fg="#1D1D1F" || fg="#FFFFFF"
-        file="$CONF_DIR/icons/$(tr ' +' '_p' <<< "$text")-${dot#\#}-$mode.png"
-        [ -f "$file" ] || osascript -l JavaScript "$HERE/gimlet-pill.js" "$text" "$dot" "$fg" "$file"
+        file="$CONF_DIR/icons/jobs-$running-$pending-${dot#\#}-$mode.png"
+        [ -f "$file" ] || osascript -l JavaScript "$HERE/gimlet-pill.js" "$running" "$pending" "$dot" "$fg" "$file"
         images="$images${images:+,}$(base64 -i "$file")"
     done
     echo "image=$images"
@@ -299,11 +299,11 @@ one_at_a_time() {
     [ -n "${GIMLET_LOCKED:-}" ] || GIMLET_LOCKED=1 exec lockf -k "$CONF_DIR/$lock.lock" "$SELF" "$@"
 }
 
-# The menu when there is no job list: a red pill with its text, then one line.
+# The menu when there is no job list: a red dot, then one line.
 red_menu() {
-    echo "| $(pill "$1" $RED)"
+    echo "| $(pill 0 0 "$RED")"
     echo "---"
-    echo "$2"
+    echo "$1"
     mount_line no
     footer
 }
@@ -312,10 +312,38 @@ mounted() {
     mount | grep -qF " on $MOUNT ("
 }
 
-# Unmount whenever mounted, even logged out (a dead mount can hang Finder). Mount only when logged in ($1 = yes).
+mount_responsive() {
+    # macOS has no timeout command. Bound the directory read so a dead mount cannot stall the menu.
+    (perl -e 'alarm 5; exec @ARGV; exit 1' ls -f "$MOUNT"; exit $?) > /dev/null 2>&1
+}
+
+recover_mount() {
+    local out
+    mount_responsive && return 0
+    # sshfs's reconnect can resume once the shared login is restored.
+    logged_in && mount_responsive && return 0
+    if out=$(diskutil umount force "$MOUNT" 2>&1); then
+        notify "GenomeDK disconnected" "Could not reconnect. GenomeDK was unmounted; choose Mount GenomeDK to try again."
+    else
+        notify "GenomeDK disconnected" "Could not reset the mount: $out"
+    fi
+    return 1
+}
+
+mount_state() {
+    if ! mounted; then echo unmounted
+    elif recover_mount; then echo mounted
+    elif mounted; then echo offline
+    else echo unmounted
+    fi
+}
+
+# Use the same checked state for the pill and menu. Keep Unmount available if reset failed.
 mount_line() {
-    if mounted; then
+    local state=${2:-$(mount_state)}
+    if [ "$state" != unmounted ]; then
         echo "---"
+        [ "$state" = offline ] && echo "GenomeDK mount is not responding | color=$RED"
         echo "Unmount GenomeDK | bash=\"$SELF\" param1=unmount terminal=false"
     elif [ "$1" = yes ]; then
         echo "---"
@@ -336,13 +364,13 @@ detail() {
 }
 
 menu() {
-    local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g
+    local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g mount_status dot
     # One menu run at a time, so two quick refreshes don't both see a change and notify twice.
     one_at_a_time menu menu
     [ "$SETTINGS" -nt "$SSH_CONFIG" ] && write_ssh_config ""
 
     if ! logged_in; then
-        red_menu "log in" "Log in to GenomeDK… | bash=\"$SELF\" param1=login terminal=true"
+        red_menu "Log in to GenomeDK… | bash=\"$SELF\" param1=login param2=gui terminal=false"
         return
     fi
     # A start or stop in progress; one older than a minute was left by a start or stop that died.
@@ -356,24 +384,21 @@ menu() {
         notify_changes "$jobs"
         write_ssh_config "$(awk -F'|' "$JOB_FIELDS"' state == "RUNNING" { print name }' <<< "$jobs")"
     else
-        red_menu offline "GenomeDK is not answering"
+        red_menu "GenomeDK is not answering"
         return
     fi
 
     rows=$(grouped_jobs "$jobs" "$stopping" "$starting")
-    # Ending jobs are not counted. Waiting ones show as +N. Active ones can be stopped.
+    # Ending jobs are not counted. Waiting ones get an hourglass. Active ones can be stopped.
     running=0 pending=0 active=0
     while IFS='|' read -r g name id _; do
         case $g in waiting) pending=$((pending + 1)) ;; open|idle|paused) running=$((running + 1)) ;; *) continue ;; esac
         [ -n "$id" ] && active=$((active + 1))
     done <<< "$rows"
-    if [ "$pending" -gt 0 ]; then
-        echo "| $(pill "$running +$pending" $ORANGE)"
-    elif [ "$running" -gt 0 ]; then
-        echo "| $(pill "$running" $GREEN)"
-    else
-        echo "| $(pill 0 $GREY)"
-    fi
+    mount_status=$(mount_state)
+    dot=$GREY
+    case $mount_status in mounted) dot=$GREEN ;; offline) dot=$RED ;; esac
+    echo "| $(pill "$running" "$pending" "$dot")"
     echo "---"
 
     # Lines with a submenu get a harmless refresh action: SwiftBar 2.1.1 greys out
@@ -435,7 +460,7 @@ menu() {
         done
         echo "--Custom order… | bash=\"$SELF\" param1=start param2=custom terminal=false"
     fi
-    mount_line yes
+    mount_line yes "$mount_status"
     footer
 }
 
@@ -620,9 +645,21 @@ open_vscode() {
 }
 
 login() {
-    echo "Logging in to $LOGIN_HOST as $USERNAME. Enter your 2FA code if asked."
-    ssh -F "$SSH_CONFIG" gimlet-login true || exit 1
-    echo "Logged in. You can close this window."
+    local out rc
+    if [ "${1:-}" = gui ]; then
+        one_at_a_time login login gui
+        out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-login-askpass.sh" \
+            GIMLET_LOGIN_ACCOUNT="$USERNAME@$LOGIN_HOST" \
+            ssh -n -F "$SSH_CONFIG" -o BatchMode=no -o ConnectTimeout=10 -o ConnectionAttempts=1 gimlet-login true 2>&1)
+        rc=$?
+        # The GUI helper terminates SSH on Cancel, before it can submit an empty answer.
+        [ "$rc" = 143 ] && return 0
+        [ "$rc" = 0 ] || die "could not log in to GenomeDK: $out"
+    else
+        echo "Logging in to $LOGIN_HOST as $USERNAME. Enter your 2FA code if asked."
+        ssh -F "$SSH_CONFIG" gimlet-login true || exit 1
+        echo "Logged in. You can close this window."
+    fi
     refresh
 }
 
@@ -640,7 +677,7 @@ mount_home() {
             [ "$attempt" = 2 ] && die "could not mount GenomeDK: $out"
         done
     }
-    open "$MOUNT"
+    recover_mount || { refresh; return 1; }
     refresh
 }
 
@@ -706,7 +743,7 @@ case ${1:-} in
     stop) stop "${2:-}" "${3:-}" ;;
     stop-all) stop_all ;;
     open) open_vscode "${2:-}" "${3:-}" ;;
-    login) login ;;
+    login) login "${2:-}" ;;
     mount) mount_home ;;
     unmount) unmount_home ;;
     list) list ;;

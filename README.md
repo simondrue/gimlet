@@ -4,7 +4,7 @@ A Mac menu bar tool for running VS Code on GenomeDK compute nodes instead of the
 
 On GenomeDK, VS Code Remote-SSH sessions must not run on the shared login node; they belong on a compute node with its own CPUs and memory. Doing that by hand means starting a Slurm job, finding which node it landed on, and pointing ssh at it — and forgotten jobs keep running and take up resources. gimlet does this from the menu bar: pick a job size, wait for it to start, and open VS Code directly on the compute node. It shows your jobs at a glance and lets you stop them with one click.
 
-- The icon is a small pill with a colored dot. It shows how many jobs you have running (green), `N +1` when one is waiting in the queue (orange), or `0` (grey). When you need to log in or GenomeDK is not answering, it turns red and says `log in` or `offline`.
+- The icon's dot is green when GenomeDK is mounted and responding, grey when unmounted, and red when login is needed, GenomeDK is offline, or a dead mount could not be reset. Filled grey play and hourglass symbols show running and waiting job counts. Zero counts are hidden; separators divide the dot and job groups. With no counts, the outline is circular. Open the menu for connection errors.
 - Each job gets a stable ssh host name, `gimlet-1`, `gimlet-2`, … which any VS Code window can connect to.
 - A job ends itself after 60 minutes with no VS Code connected, or when it hits its time limit. You can also stop it from the menu bar.
 
@@ -32,12 +32,12 @@ If you move the repo, run `install.sh` again. To remove gimlet, run `uninstall.s
 
 ## Use
 
-1. Click the icon → **Log in to GenomeDK…**. A Terminal window opens. Type your 2FA code if asked. The login uses your usual SSH key (`~/.ssh/id_ed25519` by default, change it in **Settings…**). If you don't have one set up for GenomeDK yet, follow [Public-key authentication](https://genome.au.dk/docs/getting-started/#public-key-authentication) in the GenomeDK docs.
-2. **Start new job** → single / double / pitcher / shot, or **Custom order…** to type cores, memory, time limit and GPUs in a form. GPU jobs run on `gpu-short`, for at most 2 hours. The icon turns orange while the job waits, and a notification tells you when it runs. Only one job can wait at a time: **Start new job** is greyed out until it runs.
+1. Click the icon → **Log in to GenomeDK…**. A small authentication window asks for your 2FA code (or SSH key passphrase) when needed, without opening Terminal. Cancel stops the login attempt. The login uses your usual SSH key (`~/.ssh/id_ed25519` by default, change it in **Settings…**). If you don't have one set up for GenomeDK yet, follow [Public-key authentication](https://genome.au.dk/docs/getting-started/#public-key-authentication) in the GenomeDK docs. `./gimlet login` still uses terminal prompts.
+2. **Start new job** → single / double / pitcher / shot, or **Custom order…** to type cores, memory, time limit and GPUs in a form. GPU jobs run on `gpu-short`, for at most 2 hours. An hourglass in the icon shows waiting jobs, and a notification tells you when a job runs. Only one job can wait at a time: **Start new job** is greyed out until it runs.
 3. On the job (🍸 in use, 💤 unused, ⏳ waiting) → **Open VS Code**. A VS Code window opens on the node; use File → Open Folder to browse GenomeDK. Or in VS Code, pick `gimlet-1` from Remote-SSH's host list.
 4. Close your VS Code windows when done. The job ends by itself 60 minutes after the last VS Code window closes (change this with idle minutes in **Settings…**), or stop it from the menu. **Stop all jobs?** stops every job.
 
-**Mount GenomeDK** mounts your GenomeDK home at `~/GenomeDK` and opens it in Finder; **Unmount GenomeDK** removes it (also shown when logged out, to clear a dead mount). It uses the same login, so no extra 2FA. Needs sshfs and macFUSE (`brew install --cask macfuse` and `brew install gromgit/fuse/sshfs-mac`, then allow macFUSE in System Settings → Privacy & Security); without them the item is greyed out.
+**Mount GenomeDK** mounts your GenomeDK home at `~/GenomeDK` without opening Finder; **Unmount GenomeDK** removes it. Each refresh checks mounted filesystems with a 5-second timeout. If the mount stops responding, gimlet tries a silent login so SSHFS can reconnect, then checks again. If recovery fails, gimlet force-unmounts it and sends a notification; choose **Mount GenomeDK** to try again (log in first if needed). It uses the same login, so no extra 2FA. Needs sshfs and macFUSE (`brew install --cask macfuse` and `brew install gromgit/fuse/sshfs-mac`, then allow macFUSE in System Settings → Privacy & Security); without them the item is greyed out.
 
 Work still running on the node when the job ends (including tmux) is killed. Use `sbatch` for long runs.
 

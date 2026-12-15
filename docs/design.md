@@ -17,14 +17,15 @@ gimlet is a macOS menu bar tool that starts, shows and stops these jobs, and let
 
 ## Menu bar icon
 
-A pill with a coloured dot and the number of running jobs, plus `+N` for jobs waiting (drawn by `gimlet-pill.js`).
+A pill with a coloured mount/connection dot and filled grey play/hourglass symbols for running/waiting job counts (drawn by `gimlet-pill.js`). Zero counts and their symbols are hidden. Subtle separators divide the dot and each visible job group. With no counts, the outline is circular. Light/dark variants keep the same grey symbols and use dark/light numbers.
 
 | Colour | Meaning |
 |---|---|
-| 🟢 green | all jobs running |
-| 🟠 orange | at least one job waiting in the queue |
-| ⚪ grey | no jobs |
-| 🔴 red | logged out (needs a 2FA login), or GenomeDK not answering |
+| 🟢 green | GenomeDK mounted and responding |
+| ⚪ grey | GenomeDK unmounted |
+| 🔴 red | logged out (needs a 2FA login), GenomeDK not answering, or dead mount could not be reset |
+
+Mount recovery runs before the normal pill is drawn; the pill and menu reuse that checked state. Login/offline failures show a red dot without counts; details remain in the menu. Job counts do not affect the dot colour.
 
 ## Menu
 
@@ -62,7 +63,7 @@ Log in to GenomeDK        (only when the connection is down)
   | ⏸ Paused | SUSPENDED, STOPPED | Cancel |
   | 🧾 Closing tab… (grey) | any other state (COMPLETING, ...), or gimlet's stop in progress | none |
 
-  Waiting counts as `+N` in the icon; Closing tab is not counted.
+  Waiting counts beside the hourglass in the icon; Closing tab is not counted.
 - **Stop job** asks for confirmation only if a VS Code window is connected.
 - **Open VS Code** runs `code --new-window --remote ssh-remote+gimlet-N`: an empty window on the node, where File → Open Folder browses GenomeDK. (Favourite and recent folder lists were dropped: browsing is easier than remembering paths, and VS Code's own recent list covers reopening.)
 
@@ -102,14 +103,14 @@ Settings live in a plain config file (`~/.config/gimlet/settings`). **Settings�
 - That file holds a `Host gimlet-*` entry. A small helper (a ProxyCommand) looks up the slot's node through `squeue` when you connect and **refuses** if that slot has no running job.
 - VS Code's host list skips wildcard entries, so each menu refresh also writes an empty `Host gimlet-N` line per running job. The file is only rewritten when that list or the settings change.
 - One shared login connection (ControlMaster/ControlPersist) through the login node is used by the plugin's status checks and by all VS Code windows.
-- If the shared connection dies, the next connection check tries one silent login (5-second connection timeout). If it fails, the icon turns red, and **Log in to GenomeDK** opens Terminal so 2FA can be entered if needed. Status checks never prompt. Recovery successes and failures, including SSH errors, are timestamped in `~/.config/gimlet/connection.log`.
+- If the shared connection dies, the next connection check tries one silent login (5-second connection timeout). If it fails, the icon turns red, and **Log in to GenomeDK** uses a native AppKit askpass dialog for 2FA or key passphrases. Cancel stops SSH without submitting an empty answer. Explicit menu logins are serialized; `gimlet login` keeps terminal prompts. Status checks never prompt. Recovery successes and failures, including SSH errors, are timestamped in `~/.config/gimlet/connection.log`.
 
 ## Mount
 
 - A new mount requires an existing shared SSH login. If sshfs fails, gimlet checks that login again and retries once; it does not attempt a login to start or retry the mount.
-- **Mount GenomeDK** runs sshfs for `/home/<username>` at `~/GenomeDK` through the shared login connection (no 2FA; `BatchMode` so `reconnect` fails instead of prompting), then opens it in Finder. Options: `idmap=none`, own uid/gid, `local`, `volname=GenomeDK`, `umask=002`, `follow_symlinks`, `reconnect`, `cache=no`.
+- **Mount GenomeDK** runs sshfs for `/home/<username>` at `~/GenomeDK` through the shared login connection (no 2FA; `BatchMode` so `reconnect` fails instead of prompting), without opening Finder. Options: `idmap=none`, own uid/gid, `local`, `volname=GenomeDK`, `umask=002`, `follow_symlinks`, `reconnect`, `cache=no`.
 - **Unmount GenomeDK** runs `diskutil umount force`. Shown whenever mounted, since a mount left from a dead connection hangs.
-- Mount state is read from `mount` on each refresh. sshfs/macFUSE are not installed by `install.sh` (macFUSE needs approval in System Settings).
+- Mount state is read from `mount` on each refresh, then a directory read checks responsiveness with a 5-second timeout. If unresponsive, gimlet tries a silent login to let SSHFS reconnect, then repeats the timed check. Failed recovery force-unmounts the mount and sends a notification; no further recovery runs until the user mounts again. If unmounting fails, the notification includes the error, and the menu keeps a warning and **Unmount GenomeDK** available. **Mount GenomeDK** uses the same recovery/reset check. sshfs/macFUSE are not installed by `install.sh` (macFUSE needs approval in System Settings).
 
 ## Ruled out
 
