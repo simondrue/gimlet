@@ -16,7 +16,6 @@
 #   gimlet settings            change the settings in a form
 #   gimlet doctor              check the setup
 #   gimlet update              update gimlet from its git remote
-#   gimlet check-update        check its git remote for updates now
 
 set -u -o pipefail
 
@@ -30,7 +29,6 @@ LAST_SEEN="$CONF_DIR/state"   # "jobid state warned" per job, to notice changes 
 STARTING="$CONF_DIR/starting" # preset of a start in progress, shown in the menu until the job is submitted
 STOPPING="$CONF_DIR/stopping" # one file per job being stopped, shown in the menu until the stop is done
 JOBS="$CONF_DIR/jobs"         # the job list from the last menu refresh
-MENU_LOG="$CONF_DIR/menu.log" # timestamped steps of recent menu runs
 MOUNT="$HOME/GenomeDK"
 CODE=$(command -v code || echo "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
 
@@ -84,14 +82,6 @@ die() {
 
 refresh() {
     open -g "swiftbar://refreshplugin?name=gimlet" 2>/dev/null || true
-}
-
-# Logs a step of a menu run, to compare with when SwiftBar shows the notification and the pill.
-# SwiftBar sets the refresh reason. The run id ties a run's lines together.
-log_menu() {
-    export GIMLET_RUN=${GIMLET_RUN:-$$}
-    printf '%s %s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$GIMLET_RUN" "$*" >> "$MENU_LOG"
-    [ "$(wc -l < "$MENU_LOG")" -gt 10000 ] && tail -n 5000 "$MENU_LOG" > "$MENU_LOG.new" && mv "$MENU_LOG.new" "$MENU_LOG" || true
 }
 
 # Menu bar pill with a coloured dot, as SwiftBar image params for light and dark menu bars.
@@ -190,7 +180,7 @@ REMOTE
 JOB_FIELDS='{ name = $1; id = $2; state = $3; node = $4 }'
 
 # Slurm states by what the menu shows. A job in any other state (COMPLETING, ...) is ending.
-WAITING_STATES='PENDING|REQUEUED|REQUEUE_HOLD|REQUEUE_FED|RESV_DEL_HOLD|SPECIAL_EXIT'
+WAITING_STATES='PENDING|REQUEUED|REQUEUE_HOLD|REQUEUE_FED|RESV_DEL_HOLD|SPECIAL_EXIT|CONFIGURING'
 RUNNING_STATES='RUNNING|RESIZING'
 PAUSED_STATES='SUSPENDED|STOPPED'
 
@@ -202,7 +192,6 @@ group() {
     elif [[ $state =~ ^($RUNNING_STATES)$ ]]; then
         # Waiting until the job's first status note.
         case $conn in connected) echo open ;; idle*) echo idle ;; *) echo waiting ;; esac
-    elif [ "$state" = CONFIGURING ]; then echo waiting
     elif [[ $state =~ ^($PAUSED_STATES)$ ]]; then echo paused
     else echo ending
     fi
@@ -233,13 +222,12 @@ drop_jobs() {
 
 # Slurm time (MM:SS, HH:MM:SS or D-HH:MM:SS) to seconds.
 seconds() {
-    local t=$1 d=0 h=0 m=0 s=0 a b c
+    local t=$1 d=0 s=0 part
     # No limit (UNLIMITED) or none known (INVALID): counts as far off.
     [[ $t =~ ^[0-9:-]+$ ]] || { echo 999999999; return; }
     case $t in *-*) d=${t%%-*}; t=${t#*-} ;; esac
-    IFS=: read -r a b c <<< "$t"
-    if [ -n "$c" ]; then h=$a m=$b s=$c; elif [ -n "$b" ]; then m=$a s=$b; else s=$a; fi
-    echo $(( ((d * 24 + 10#$h) * 60 + 10#$m) * 60 + 10#$s ))
+    for part in ${t//:/ }; do s=$((s * 60 + 10#$part)); done
+    echo $((d * 86400 + s))
 }
 
 pretty() {
@@ -261,7 +249,6 @@ notify_changes() {
         # Without a status note the pill still counts it as waiting, so it is noted as STARTING until then.
         if [ "$old" != RUNNING ] && [ "$state" = RUNNING ]; then
             if [ -n "$conn" ]; then
-                log_menu "notify: $name running"
                 notify "$name is poured 🍸" "On node $node. Open it from the gimlet menu."
                 old=RUNNING
             else
@@ -292,7 +279,7 @@ footer() {
     echo "${quotes[10#$(date +%M) * ${#quotes[@]} / 60]} | size=11 color=$GREY"
 }
 
-# Offers an update when the repo's upstream branch has new commits, else a line to check now. Fetches at most daily, in the background.
+# Offers an update when the repo's upstream branch has new commits. Fetches at most daily, in the background.
 update_line() {
     local behind
     git -C "$HERE" rev-parse -q --verify '@{u}' > /dev/null 2>&1 || return
@@ -300,14 +287,8 @@ update_line() {
         touch "$CONF_DIR/update-check"
         GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C "$HERE" fetch -q < /dev/null > /dev/null 2>&1 &
     fi
-    behind=$(behind)
-    # Only shown when there is an update.
+    behind=$(git -C "$HERE" rev-list --count 'HEAD..@{u}' 2>/dev/null)
     [ "${behind:-0}" -gt 0 ] && echo "✨ Update gimlet ($behind new) | bash=\"$SELF\" param1=update terminal=false"
-}
-
-# Commits on the repo's upstream branch that are not here yet.
-behind() {
-    git -C "$HERE" rev-list --count 'HEAD..@{u}' 2>/dev/null
 }
 
 # Takes a lock name and the command to run: re-runs gimlet as that command under the lock,
@@ -357,10 +338,7 @@ detail() {
 menu() {
     local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g
     # One menu run at a time, so two quick refreshes don't both see a change and notify twice.
-    [ -n "${GIMLET_LOCKED:-}" ] || log_menu "requested: ${SWIFTBAR_PLUGIN_REFRESH_REASON:-terminal}"
     one_at_a_time menu menu
-    log_menu started
-    trap 'log_menu "ended: $?"' EXIT
     [ "$SETTINGS" -nt "$SSH_CONFIG" ] && write_ssh_config ""
 
     if ! logged_in; then
@@ -389,7 +367,6 @@ menu() {
         case $g in waiting) pending=$((pending + 1)) ;; open|idle|paused) running=$((running + 1)) ;; *) continue ;; esac
         [ -n "$id" ] && active=$((active + 1))
     done <<< "$rows"
-    log_menu "pill: $running running, $pending waiting"
     if [ "$pending" -gt 0 ]; then
         echo "| $(pill "$running +$pending" $ORANGE)"
     elif [ "$running" -gt 0 ]; then
@@ -403,29 +380,28 @@ menu() {
     # action-less submenu lines when their text changes (swiftbar/SwiftBar#521).
     while IFS='|' read -r g name id state node left preset reason conn cpus mem; do
         case $g in
+            open) echo "$name · 🍸 Sipping… | refresh=true" ;;
+            idle) echo "$name · 💤 Unused tab (${conn#idle }m) | refresh=true" ;;
+            waiting) echo "$name · ⏳ Waiting | refresh=true" ;;
+            paused) echo "$name · ⏸ Paused | refresh=true" ;;
+            ending) echo "$name · 🧾 Closing tab… | color=$GREY"; continue ;;
+            *) continue ;;
+        esac
+        # A start in progress has no job to cancel yet.
+        [ -n "$id" ] || continue
+        case $g in
             open|idle)
-                if [ "$g" = open ]; then echo "$name · 🍸 Sipping… | refresh=true"
-                else echo "$name · 💤 Unused tab (${conn#idle }m) | refresh=true"; fi
                 echo "--Open VS Code | bash=\"$SELF\" param1=open param2=$name terminal=false"
                 echo "--Stop job | bash=\"$SELF\" param1=stop param2=$id param3=${conn%% *} terminal=false"
-                echo "-----"
-                detail Preset "$preset"; detail Cores "$cpus"; detail Mem "$mem"; detail Node "$node"; detail "Time left" "$left"; detail "Job ID" "$id"
                 ;;
-            waiting|paused)
-                if [ "$g" = waiting ]; then echo "$name · ⏳ Waiting | refresh=true"
-                else echo "$name · ⏸ Paused | refresh=true"; fi
-                [ -n "$id" ] || continue
-                echo "--Cancel | bash=\"$SELF\" param1=stop param2=$id terminal=false"
-                echo "-----"
-                detail Preset "$preset"; detail Cores "$cpus"; detail Mem "$mem"
-                # A job still in the queue has no node yet, only Slurm's reason for the wait.
-                if [ -n "$node" ]; then detail Node "$node"; else detail Waiting "$reason"; fi
-                detail "Job ID" "$id"
-                ;;
-            ending)
-                echo "$name · 🧾 Closing tab… | color=$GREY"
-                ;;
+            *) echo "--Cancel | bash=\"$SELF\" param1=stop param2=$id terminal=false" ;;
         esac
+        echo "-----"
+        detail Preset "$preset"; detail Cores "$cpus"; detail Mem "$mem"
+        # A job still in the queue has no node yet, only Slurm's reason for the wait.
+        if [ -n "$node" ]; then detail Node "$node"; else detail Waiting "$reason"; fi
+        case $g in open|idle) detail "Time left" "$left" ;; esac
+        detail "Job ID" "$id"
     done <<< "$rows"
     [ -n "$rows" ] && echo "---"
     # The submenu is the confirmation.
@@ -557,8 +533,8 @@ start() {
     if [ -n "$spec" ]; then
         # name:cores:memory, then optionally :gpus
         IFS=: read -r _ cpus mem gpus <<< "$spec"
-        gpus=${gpus:-0} time=$(gpu_time "${gpus:-0}" "$TIME")
-        set -- "$preset"
+        gpus=${gpus:-0}
+        time=$(gpu_time "$gpus" "$TIME")
     elif [ "$preset" = custom ]; then
         # Asked before taking the lock below, which re-runs start with the sizes.
         if [ $# = 1 ]; then
@@ -568,7 +544,6 @@ start() {
         error=$(custom_error "${2:-}" "${3:-}" "${4:-}" "${5:-}")
         [ -z "$error" ] || die "$error"
         cpus=$2 mem=$3G time=$4 gpus=$5
-        set -- custom "$2" "$3" "$4" "$5"
     else
         die "unknown preset '$preset' (settings has: $PRESETS, or custom)"
     fi
@@ -584,9 +559,8 @@ start() {
     logged_in || die "not logged in to GenomeDK, run: gimlet login"
     args="--parsable --comment=$preset --account=$ACCOUNT --time=$time"
     args="$args --cpus-per-task=$cpus --mem=$mem --output=/dev/null --export=ALL,IDLE_MINUTES=$IDLE_MINUTES"
-    [ "$gpus" = 0 ] || partition=$GPU_PARTITION
+    [ "$gpus" = 0 ] || { partition=$GPU_PARTITION; args="$args --gpus=$gpus"; }
     [ -n "$partition" ] && args="$args --partition=$partition"
-    [ "$gpus" = 0 ] || args="$args --gpus=$gpus"
     # Picking the slot and submitting happen in one call: each ssh command costs seconds on a busy login node.
     out=$(submit_script | remote bash -s -- "$USERNAME" "'$args'" 2>&1) || die "could not start a job: $out"
     echo "Submitted $out"
@@ -606,8 +580,7 @@ stop() {
     local id=${1:-} conn=${2:-}
     [[ $id =~ ^[1-9][0-9]*$ ]] || die "usage: gimlet stop <jobid>"
     # Only ever cancel our own gimlet jobs. Checked against the last job list, so the stop needs no extra ssh call.
-    awk -F'|' -v want="$id" "$JOB_FIELDS"' id == want { found = 1 } END { exit !found }' "$JOBS" 2>/dev/null \
-        || die "job $id is not one of your gimlet jobs"
+    grep -q "^gimlet-[0-9]*|$id|" "$JOBS" 2>/dev/null || die "job $id is not one of your gimlet jobs"
     if [ "$conn" = connected ]; then
         osascript -e 'display dialog "A VS Code window is connected to this job. Stop it anyway?" buttons {"Cancel", "Stop job"} default button "Cancel" with icon caution' >/dev/null || exit 0
     fi
@@ -695,19 +668,6 @@ update() {
     refresh
 }
 
-check_update() {
-    local out behind
-    touch "$CONF_DIR/update-check"
-    out=$(git -C "$HERE" fetch -q 2>&1) || die "could not check for updates: $out"
-    behind=$(behind)
-    if [ "$behind" -gt 0 ]; then
-        notify "Update available ✨" "$behind new. Choose Update gimlet in the menu."
-    else
-        notify "Up to date ✨" "gimlet has no updates."
-    fi
-    refresh
-}
-
 # Checks each part of the setup and says how to fix what is missing.
 doctor() {
     local plugins failed=0
@@ -756,6 +716,5 @@ case ${1:-} in
     settings) settings_form ;;
     doctor) doctor ;;
     update) update ;;
-    check-update) check_update ;;
-    *) sed -n '2,20s/^# \{0,1\}//p' "$SELF"; exit 1 ;;
+    *) sed -n '2,19s/^# \{0,1\}//p' "$SELF"; exit 1 ;;
 esac

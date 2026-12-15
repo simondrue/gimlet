@@ -45,7 +45,7 @@ Work still running on the node when the job ends (including tmux) is killed. Use
 
 The same commands work in a terminal: `./gimlet list`, `./gimlet start single`, `./gimlet start custom 6 12 24:00:00 0`, `./gimlet open gimlet-1 /some/folder`, `./gimlet stop <jobid>`, `./gimlet stop-all`, `./gimlet mount`, `./gimlet unmount`, `./gimlet settings`, `./gimlet doctor`.
 
-When the repo tracks a git remote, the menu checks it once a day and shows **Update gimlet** when there are new commits. To check now, run `./gimlet check-update`.
+When the repo tracks a git remote, the menu checks it once a day and shows **Update gimlet** when there are new commits.
 
 ## Troubleshooting
 
