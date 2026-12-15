@@ -30,6 +30,7 @@ LAST_SEEN="$CONF_DIR/state"   # "jobid state warned" per job, to notice changes 
 STARTING="$CONF_DIR/starting" # preset of a start in progress, shown in the menu until the job is submitted
 STOPPING="$CONF_DIR/stopping" # one file per job being stopped, shown in the menu until the stop is done
 JOBS="$CONF_DIR/jobs"         # the job list from the last menu refresh
+MENU_LOG="$CONF_DIR/menu.log" # timestamped steps of recent menu runs
 MOUNT="$HOME/GenomeDK"
 CODE=$(command -v code || echo "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
 
@@ -83,6 +84,14 @@ die() {
 
 refresh() {
     open -g "swiftbar://refreshplugin?name=gimlet" 2>/dev/null || true
+}
+
+# Logs a step of a menu run, to compare with when SwiftBar shows the notification and the pill.
+# SwiftBar sets the refresh reason. The run id ties a run's lines together.
+log_menu() {
+    export GIMLET_RUN=${GIMLET_RUN:-$$}
+    printf '%s %s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$GIMLET_RUN" "$*" >> "$MENU_LOG"
+    [ "$(wc -l < "$MENU_LOG")" -gt 10000 ] && tail -n 5000 "$MENU_LOG" > "$MENU_LOG.new" && mv "$MENU_LOG.new" "$MENU_LOG" || true
 }
 
 # Menu bar pill with a coloured dot, as SwiftBar image params for light and dark menu bars.
@@ -241,22 +250,31 @@ pretty() {
     else echo "$((s / 3600))h$((s % 3600 / 60))m"; fi
 }
 
-# Notifies when a job leaves the queue or nears its time limit.
+# Notifies when a job is ready or nears its time limit.
 notify_changes() {
-    local name id state node left rest old warned new=""
-    while IFS='|' read -r name id state node left rest; do
+    local name id state node left preset reason conn rest old warned new=""
+    while IFS='|' read -r name id state node left preset reason conn rest; do
         [ -n "$name" ] || continue
         read -r _ old warned _ <<< "$(grep "^$id " "$LAST_SEEN" 2>/dev/null)"
         warned=${warned:-0}
         # Not only PENDING before: a job that starts at once is never seen pending.
+        # Without a status note the pill still counts it as waiting, so it is noted as STARTING until then.
         if [ "$old" != RUNNING ] && [ "$state" = RUNNING ]; then
-            notify "$name is poured 🍸" "On node $node. Open it from the gimlet menu."
+            if [ -n "$conn" ]; then
+                log_menu "notify: $name running"
+                notify "$name is poured 🍸" "On node $node. Open it from the gimlet menu."
+                old=RUNNING
+            else
+                old=STARTING
+            fi
+        else
+            old=$state
         fi
         if [ "$state" = RUNNING ] && [ "$warned" = 0 ] && [ "$(seconds "$left")" -lt 900 ]; then
             notify "Last call: $name ends in $(pretty "$left") ⏰" "Save your work, the job reaches its time limit soon."
             warned=1
         fi
-        new="$new$id $state $warned"$'\n'
+        new="$new$id $old $warned"$'\n'
     done <<< "$1"
     printf '%s' "$new" > "$LAST_SEEN"
 }
@@ -339,7 +357,10 @@ detail() {
 menu() {
     local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g
     # One menu run at a time, so two quick refreshes don't both see a change and notify twice.
+    [ -n "${GIMLET_LOCKED:-}" ] || log_menu "requested: ${SWIFTBAR_PLUGIN_REFRESH_REASON:-terminal}"
     one_at_a_time menu menu
+    log_menu started
+    trap 'log_menu "ended: $?"' EXIT
     [ "$SETTINGS" -nt "$SSH_CONFIG" ] && write_ssh_config ""
 
     if ! logged_in; then
@@ -368,6 +389,7 @@ menu() {
         case $g in waiting) pending=$((pending + 1)) ;; open|idle|paused) running=$((running + 1)) ;; *) continue ;; esac
         [ -n "$id" ] && active=$((active + 1))
     done <<< "$rows"
+    log_menu "pill: $running running, $pending waiting"
     if [ "$pending" -gt 0 ]; then
         echo "| $(pill "$running +$pending" $ORANGE)"
     elif [ "$running" -gt 0 ]; then

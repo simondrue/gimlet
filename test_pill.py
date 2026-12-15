@@ -91,6 +91,20 @@ with Gimlet() as gimlet:
     result = gimlet.run("stop-all")
     assert result.returncode == 1 and "you have no gimlet jobs" in result.stderr, result
 
+# The start notification comes with the pill that counts the job as running, and only once.
+with Gimlet() as gimlet:
+    for state, status, counts, notified in (
+        ("PENDING", "", "0 1", 0),
+        ("RUNNING", "", "0 1", 0),
+        ("RUNNING", "idle 0", "1 0", 1),
+        ("RUNNING", "", "0 1", 0),  # The note can be empty while the job rewrites it.
+        ("RUNNING", "connected", "1 0", 0),
+    ):
+        result = gimlet.run("menu", jobs=[(123, "gimlet-1", state, "cn-1", "None", status)])
+        assert result.returncode == 0 and pill(result.stdout) == counts + " " + GREY, result
+        poured = [call for call in gimlet.calls("notify") if "poured" in call]
+        assert len(poured) == notified, (state, status, poured)
+
 with tempfile.TemporaryDirectory(prefix="gimlet-pill-") as directory:
     for fg in ("#1D1D1F", "#FFFFFF"):
         widths = {}

@@ -93,7 +93,7 @@ Settings live in a plain config file (`~/.config/gimlet/settings`). **Settingsâ€
 
 ## Notifications
 
-- When a waiting job starts running.
+- When a job is running and has written its first status note, the same moment the pill counts it as running.
 - About 15 min before a job's time limit.
 
 ## SSH
