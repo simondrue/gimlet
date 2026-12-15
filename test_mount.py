@@ -1,0 +1,75 @@
+"""Run with python3 test_mount.py; no real mounts or cluster connections are used."""
+
+import time
+
+from harness import Gimlet, pill
+
+
+GREEN, GREY, RED = "#34C759", "#8E8E93", "#FF3B30"
+
+with Gimlet() as gimlet:
+    unmount = f"diskutil umount force {gimlet.mountpoint}"
+
+    def menu(**options):
+        result = gimlet.run("menu", **options)
+        assert result.returncode == 0 and not result.stderr, result
+        return result.stdout
+
+    def offers(output):
+        return [action for action in ("mount", "unmount") if f"param1={action} " in output]
+
+    # The dot, the offered action and the recovery steps, for each mount health.
+    for options, dot, action, steps in (
+        (dict(mounted=False, health="error"), GREY, "mount", []),
+        (dict(mounted=True), GREEN, "unmount", ["probe"]),
+        (dict(mounted=True, health="error"), GREY, "mount", ["probe", "probe", unmount]),
+        (dict(mounted=True, health="error", unmount="no"), RED, "unmount", ["probe", "probe", unmount]),
+    ):
+        output = menu(**options)
+        assert pill(output) == "0 0 " + dot, (options, pill(output))
+        assert offers(output) == [action], output
+        assert ("not responding" in output) == (dot == RED), output
+        assert gimlet.calls("probe", "diskutil") == steps, gimlet.calls()
+        assert not gimlet.calls("sshfs", "open")
+        notes = gimlet.calls("notify")
+        assert len(notes) == (unmount in steps), notes
+        if dot == RED:
+            assert "Could not reset" in notes[0] and "Device busy" in notes[0], notes
+        elif notes:
+            assert "was unmounted" in notes[0], notes
+
+    # Logged out: Unmount stays, Mount is not offered, and a dead mount is still reset.
+    for options, action in ((dict(mounted=True), ["unmount"]), (dict(mounted=True, health="error"), []),
+                            (dict(mounted=False), [])):
+        output = menu(connected=False, **options)
+        assert pill(output) == "0 0 " + RED and offers(output) == action, output
+        assert len(gimlet.calls("notify")) == (options.get("health") == "error")
+
+    started = time.monotonic()
+    output = menu(mounted=True, health="hung")
+    assert 9 <= time.monotonic() - started < 13
+    assert offers(output) == ["mount"] and len(gimlet.calls("notify")) == 1
+
+    result = gimlet.run("mount", mounted=True, health="error")
+    assert result.returncode == 1 and not result.stderr, result
+    assert gimlet.calls("diskutil") == [unmount] and len(gimlet.calls("notify")) == 1
+    assert gimlet.calls()[-1] == "refresh" and not gimlet.calls("open")
+
+    # The mount comes back once the login is restored.
+    result = gimlet.run("mount", mounted=True, health="recovers", connected=False, auth="silent")
+    assert result.returncode == 0 and not result.stderr, result
+    assert [call.split()[0] for call in gimlet.calls()] == ["probe", "ssh", "ssh", "probe", "refresh"]
+
+    result = gimlet.run("mount", mounted=True)
+    assert result.returncode == 0 and not result.stderr, result
+    assert gimlet.calls() == ["probe", "refresh"]
+
+    result = gimlet.run("mount")
+    assert result.returncode == 0 and not result.stderr, result
+    assert [call.split()[0] for call in gimlet.calls()] == ["ssh", "sshfs", "probe", "refresh"]
+
+    result = gimlet.run("unmount", mounted=True, health="hung", connected=False)
+    assert result.returncode == 0 and not result.stderr, result
+    assert gimlet.calls() == [unmount, "refresh"]
+
+print("Mount checks passed: recovery, reset/notification, timeouts, no Finder, and offline unmount.")
