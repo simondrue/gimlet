@@ -1,6 +1,6 @@
 # gimlet — design
 
-Status: agreed 2026-09-30. Background research: [research/01-problem-and-landscape.md](research/01-problem-and-landscape.md).
+Status: agreed 2026-09-30.
 
 ## Problem
 
