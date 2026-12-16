@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="gimlet-pill-") as directory:
                             str(active), str(pending), "mounted", fg, str(png)],
                            check=True, capture_output=True, timeout=10)
             width, height = struct.unpack(">II", png.read_bytes()[16:24])
-            assert height == 32 and (width == 32 if active == pending == 0 else width > 32)
+            assert height == 36 and (width == 36 if active == pending == 0 else width > 36)
             widths[active, pending] = width
         assert widths[2, 1] > max(widths[2, 0], widths[0, 1])
         assert widths[12, 10] > widths[2, 1]

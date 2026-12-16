@@ -17,18 +17,22 @@ function run(argv) {
     const label = n => $.NSString.alloc.initWithUTF8String(String(n));
     const size = n => label(n).sizeWithAttributes(attrs);
 
-    const h = 16, iconSize = 7, pad = 6, gap = 12, scale = 2;
+    // Laid out on a 16-unit-high grid, then shown zoomed to 18 points.
+    const h = 16, iconSize = 7, pad = 6, gap = 12, zoom = 1.125, scale = 2 * zoom;
     const runningWidth = running ? 7 + 3 + size(running).width : 0;
     const waitingWidth = waiting ? 6.5 + 3 + size(waiting).width : 0;
-    const w = (running || waiting) ? Math.ceil(pad + iconSize + gap + runningWidth +
-        ((running && waiting) ? gap : 0) + waitingWidth + pad) : h;
+    const w = (running || waiting) ? Math.ceil((pad + iconSize + gap + runningWidth +
+        ((running && waiting) ? gap : 0) + waitingWidth + pad) * scale) / scale : h;  // whole pixels
 
-    // Drawn at 2x for Retina; setSize makes it show at w x h points.
+    // Drawn at 2x for Retina; setSize makes it show at the zoomed size in points.
     const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
-        null, w * scale, h * scale, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
-    rep.setSize($.NSMakeSize(w, h));
+        null, Math.round(w * scale), h * scale, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
+    rep.setSize($.NSMakeSize(w * zoom, h * zoom));
     $.NSGraphicsContext.saveGraphicsState;
     $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep));
+    const transform = $.NSAffineTransform.transform;
+    transform.scaleBy(zoom);
+    transform.concat;
 
     const pill = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(
         $.NSMakeRect(0.5, 0.5, w - 1, h - 1), (h - 1) / 2, (h - 1) / 2);
