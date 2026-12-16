@@ -21,9 +21,8 @@ every_group = [
 ]
 
 with Gimlet() as gimlet:
-    starting = gimlet.conf / "starting"
-    stopping = gimlet.conf / "stopping"
-    stopping.mkdir()
+    busy = gimlet.conf / "busy"
+    busy.mkdir()
 
     def menu(**options):
         result = gimlet.run("menu", **options)
@@ -60,27 +59,43 @@ with Gimlet() as gimlet:
         "gimlet-5 · ⏳ Waiting", "gimlet-6 · ⏸ Paused", "gimlet-7 · 🧾 Closing tab…"], output
     assert "Yes, stop 6 jobs" in output and "Start new job (after" in output
 
-    # A stop and a start in progress, drawn from the job list of the last refresh.
-    menu(jobs=[running, (130, "gimlet-3", "RUNNING", "cn-3", "None", "idle 7")])
-    (stopping / "123").touch()
+    # A stop shows at once, drawn from the last job list while it is in progress.
+    two = [running, (130, "gimlet-3", "RUNNING", "cn-3", "None", "idle 7")]
+    menu(jobs=two)
+    result = gimlet.run("stop", "123")
+    assert result.returncode == 0 and gimlet.calls("scancel", "refresh") == [
+        "refresh", "scancel -u test-user 123", "refresh"], (result, gimlet.calls())
+    assert not list(busy.iterdir())
+    (busy / "1").touch()
     output = menu(squeue="no")
     assert pill(output) == "1 0 unmounted" and "Yes, stop 1 job " in output, output
     assert job_lines(output) == ["gimlet-1 · 🧾 Closing tab…", "gimlet-3 · 💤 Unused tab (7m)"], output
 
-    starting.write_text("single")
+    # So does a start, in the lowest free slot.
+    result = gimlet.run("start", "single", jobs=two)
+    assert result.returncode == 0 and "Submitted gimlet-2 500" in result.stdout, result
+    assert gimlet.calls("refresh", "sbatch")[0] == "refresh"
+    submitted, = gimlet.calls("sbatch")
+    assert "--job-name=gimlet-2 --exclude=cn-1,cn-3" in submitted, submitted
     output = menu(squeue="no")
     assert pill(output) == "1 1 unmounted" and "Yes, stop 1 job " in output, output
-    assert job_lines(output)[-1] == "gimlet-2 · ⏳ Waiting", output  # The lowest free slot.
+    assert job_lines(output) == ["gimlet-1 · 🧾 Closing tab…", "gimlet-2 · ⏳ Waiting",
+                                 "gimlet-3 · 💤 Unused tab (7m)"], output
     assert "Start new job (after" in output
     # Nothing to cancel yet, so the placeholder has no submenu.
     lines = output.splitlines()
-    assert lines[lines.index("gimlet-2 · ⏳ Waiting | refresh=true") + 1] == "---", output
-    starting.unlink()
+    assert lines[lines.index("gimlet-2 · ⏳ Waiting | refresh=true") + 1].startswith("gimlet-3"), output
 
-    # Stop all leaves out the job already being stopped.
+    # Stop all leaves out the job already being stopped and the start in progress.
     result = gimlet.run("stop-all")
     assert result.returncode == 0 and gimlet.calls("scancel") == ["scancel -u test-user 130"], (result, gimlet.calls())
-    (stopping / "123").unlink()
+    (busy / "1").unlink()
+
+    # When nothing is in progress, the menu shows what GenomeDK says. A failed start redraws.
+    assert len(job_lines(menu(jobs=two))) == 2
+    result = gimlet.run("start", "single", squeue="no")
+    assert result.returncode == 1 and gimlet.calls()[-1] == "refresh" and not list(busy.iterdir()), result
+    assert len(job_lines(menu(jobs=two))) == 2
 
     # Also jobs that are ending; with none left it says so.
     menu(jobs=every_group)
@@ -89,6 +104,10 @@ with Gimlet() as gimlet:
     menu(jobs=every_group[-1:])
     result = gimlet.run("stop-all")
     assert result.returncode == 1 and "you have no gimlet jobs" in result.stderr, result
+
+    assert "Update gimlet | bash=" in menu() and not gimlet.calls("git")
+    assert gimlet.run("update").returncode == 0
+    assert [call.split()[-3:] for call in gimlet.calls("git")] == [["pull", "-q", "--ff-only"]]
 
 # The start notification comes with the pill that counts the job as running, and only once.
 with Gimlet() as gimlet:

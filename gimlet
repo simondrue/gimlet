@@ -25,11 +25,11 @@ CONF_DIR="$HOME/.config/gimlet"
 SETTINGS="$CONF_DIR/settings"
 SSH_CONFIG="$CONF_DIR/ssh_config"
 SOCKET="$CONF_DIR/login.sock"
-LAST_SEEN="$CONF_DIR/state"   # "jobid state warned" per job, to notice changes between refreshes
-STARTING="$CONF_DIR/starting" # preset of a start in progress, shown in the menu until the job is submitted
-STOPPING="$CONF_DIR/stopping" # one file per job being stopped, shown in the menu until the stop is done
+LAST_SEEN="$CONF_DIR/state"   # "jobid ready warned" per job, to notify once about each
+BUSY="$CONF_DIR/busy"         # one file per start or stop in progress; until it is gone the menu shows JOBS as is
 LOADING="$CONF_DIR/loading"   # exists from when a menu login connects until it is done
-JOBS="$CONF_DIR/jobs"         # the job list from the last menu refresh
+LOGIN_NEEDED="$CONF_DIR/login-needed" # exists after GenomeDK refused a silent login, until the next login
+JOBS="$CONF_DIR/jobs"         # the job list from the last menu refresh, plus starts and stops since
 MOUNT="$HOME/GenomeDK"
 CODE=$(command -v code || echo "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
 
@@ -133,17 +133,29 @@ EOF
 }
 
 # Reuse the shared connection, or try one silent login. -n preserves proxy stdin.
+# Once GenomeDK has refused one, waits for a real login (or new settings) instead of trying again;
+# network errors are retried.
 logged_in() {
     local out
-    ssh -F "$SSH_CONFIG" -O check gimlet-login 2>/dev/null && return 0
+    ssh -F "$SSH_CONFIG" -O check gimlet-login 2>/dev/null && { rm -f "$LOGIN_NEEDED"; return 0; }
+    [ "$LOGIN_NEEDED" -nt "$SETTINGS" ] && return 1
     # Allow prompt-free keyboard-interactive auth, but refuse any actual prompts.
     if out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-askpass.sh" \
         ssh -n -F "$SSH_CONFIG" -o BatchMode=no -o ConnectTimeout=5 -o ConnectionAttempts=1 gimlet-login true 2>&1 > /dev/null); then
-        printf '%s reconnected\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" >> "$CONF_DIR/connection.log"
+        log_connection "reconnected"
         return 0
     fi
-    printf '%s reconnect failed: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$out" >> "$CONF_DIR/connection.log"
+    case $out in *"Permission denied"*|*"Too many authentication failures"*|*"authentication needs input"*) touch "$LOGIN_NEEDED" ;; esac
+    log_connection "reconnect failed: $out"
     return 1
+}
+
+# Leaves out a repeat of the last line, so being offline for long doesn't fill the log.
+log_connection() {
+    local log="$CONF_DIR/connection.log" message
+    message=$(printf '%s' "$1" | tr -s '\r\n' ' ')  # ssh errors can span lines
+    [ "$(tail -n 1 "$log" 2>/dev/null | cut -d' ' -f2-)" = "$message" ] ||
+        printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$message" >> "$log"
 }
 
 # Runs a command on the login node over the shared connection. Never prompts.
@@ -152,7 +164,8 @@ remote() {
 }
 
 # Prints one line per gimlet job, sorted by slot:
-#   name|jobid|state|node|timeleft|preset|reason|connection|cpus|mem
+# name|jobid|group|node|timeleft|preset|reason|idle minutes|cpus|mem
+# The group is what the menu shows the job as: waiting, open, idle, paused or ending.
 # The job comment holds the preset; ~/.gimlet/<jobid> on GenomeDK holds "connected" or
 # "idle <minutes>" once the job runs. Files of jobs that are gone (e.g. killed before their
 # own cleanup) are removed here; the minute's grace spares a file created just after squeue ran.
@@ -170,55 +183,33 @@ for f in ~/.gimlet/*; do
 done
 REMOTE
         awk -F'|' -v user="$USERNAME" '
-            $0 == "==" { status = 1; next }
-            status { split($0, a, " "); conn[a[1]] = a[2] == "connected" ? "connected" : a[2] == "idle" ? "idle " a[3] : ""; next }
-            $8 == user && $2 ~ /^gimlet-[0-9]+$/ { line[++n] = $2 "|" $1 "|" $3 "|" $4 "|" $5 "|" $6 "|" $7; id[n] = $1; res[n] = $9 "|" $10 }
-            END { for (i = 1; i <= n; i++) print line[i] "|" conn[id[i]] "|" res[i] }' |
+        function group(state, note) {
+            if (state ~ /^(PENDING|REQUEUED|REQUEUE_HOLD|REQUEUE_FED|RESV_DEL_HOLD|SPECIAL_EXIT|CONFIGURING)$/) return "waiting"
+            # Waiting until the job writes its first status note.
+            if (state ~ /^(RUNNING|RESIZING)$/) return note == "connected" ? "open" : note == "idle" ? "idle" : "waiting"
+            if (state ~ /^(SUSPENDED|STOPPED)$/) return "paused"
+            return "ending"
+        }
+        $0 == "==" { status = 1; next }
+        status { split($0, a, " "); note[a[1]] = a[2]; idle[a[1]] = a[3]; next }
+        $8 == user && $2 ~ /^gimlet-[0-9]+$/ { job[++n] = $0 }
+        END { for (i = 1; i <= n; i++) { $0 = job[i]
+            print $2 "|" $1 "|" group($3, note[$1]) "|" $4 "|" $5 "|" $6 "|" $7 "|" idle[$1] "|" $9 "|" $10 } }' |
         sort -t- -k2 -n
 }
 
-# Names for the job list's fields in awk, e.g. awk -F'|' "$JOB_FIELDS"' state == "RUNNING" { print name }'
-JOB_FIELDS='{ name = $1; id = $2; state = $3; node = $4 }'
-
-# Slurm states by what the menu shows. A job in any other state (COMPLETING, ...) is ending.
-WAITING_STATES='PENDING|REQUEUED|REQUEUE_HOLD|REQUEUE_FED|RESV_DEL_HOLD|SPECIAL_EXIT|CONFIGURING'
-RUNNING_STATES='RUNNING|RESIZING'
-PAUSED_STATES='SUSPENDED|STOPPED'
-
-# Takes a job's state and connection; prints its menu group:
-# waiting, open, idle, paused or ending.
-group() {
-    local state=$1 conn=$2
-    if [[ $state =~ ^($WAITING_STATES)$ ]]; then echo waiting
-    elif [[ $state =~ ^($RUNNING_STATES)$ ]]; then
-        # Waiting until the job's first status note.
-        case $conn in connected) echo open ;; idle*) echo idle ;; *) echo waiting ;; esac
-    elif [[ $state =~ ^($PAUSED_STATES)$ ]]; then echo paused
-    else echo ending
-    fi
+# Whether a start or stop is in progress. A mark older than a minute was left by one that died.
+busy() {
+    [ -n "$(find "$BUSY" -type f -mmin -1 2>/dev/null)" ]
 }
 
-# Takes the job list, the ids being stopped and the preset being started. Prints the jobs as the
-# menu shows them: each line with its group in front. A job being stopped is ending. A start in
-# progress adds a waiting line without a job id, in the slot submit_script will pick: the lowest free one.
-grouped_jobs() {
-    local jobs=$1 stopping=$2 starting=$3 line name id state conn n=1
-    while read -r line; do
-        [ -n "$line" ] || continue
-        IFS='|' read -r name id state _ _ _ _ conn _ <<< "$line"
-        case " $stopping " in
-            *" $id "*) echo "ending|$line" ;;
-            *) echo "$(group "$state" "$conn")|$line" ;;
-        esac
-    done <<< "$jobs"
-    [ -n "$starting" ] || return 0
-    while grep -q "^gimlet-$n|" <<< "$jobs"; do n=$((n + 1)); done
-    echo "waiting|gimlet-$n||||||||"
-}
-
-# Takes job ids and drops those jobs from the job list on stdin.
-drop_jobs() {
-    awk -F'|' -v s=" $* " "$JOB_FIELDS"' !index(s, " " id " ")'
+# Shows a start or stop at once: marks it as in progress, changes the last job list with
+# the given awk command and redraws. The caller removes the mark when it ends.
+show_at_once() {
+    mkdir -p "$BUSY"
+    touch "$BUSY/$$" "$JOBS"
+    awk -F'|' -v OFS='|' "$@" "$JOBS" | sort -t- -k2 -n > "$JOBS.$$" && mv "$JOBS.$$" "$JOBS"
+    refresh
 }
 
 # Slurm time (MM:SS, HH:MM:SS or D-HH:MM:SS) to seconds.
@@ -241,28 +232,22 @@ pretty() {
 
 # Notifies when a job is ready or nears its time limit.
 notify_changes() {
-    local name id state node left preset reason conn rest old warned new=""
-    while IFS='|' read -r name id state node left preset reason conn rest; do
+    local name id group node left _ ready warned new=""
+    while IFS='|' read -r name id group node left _; do
         [ -n "$name" ] || continue
-        read -r _ old warned _ <<< "$(grep "^$id " "$LAST_SEEN" 2>/dev/null)"
-        warned=${warned:-0}
-        # Not only PENDING before: a job that starts at once is never seen pending.
-        # Without a status note the pill still counts it as waiting, so it is noted as STARTING until then.
-        if [ "$old" != RUNNING ] && [ "$state" = RUNNING ]; then
-            if [ -n "$conn" ]; then
-                notify "$name is poured 🍸" "On node $node. Open it from the gimlet menu."
-                old=RUNNING
-            else
-                old=STARTING
-            fi
-        else
-            old=$state
-        fi
-        if [ "$state" = RUNNING ] && [ "$warned" = 0 ] && [ "$(seconds "$left")" -lt 900 ]; then
-            notify "Last call: $name ends in $(pretty "$left") ⏰" "Save your work, the job reaches its time limit soon."
-            warned=1
-        fi
-        new="$new$id $old $warned"$'\n'
+        read -r _ ready warned <<< "$(grep "^$id " "$LAST_SEEN" 2>/dev/null)"
+        case $group in
+            open|idle)
+                [ "$ready" = yes ] || notify "$name is poured 🍸" "On node $node. Open it from the gimlet menu."
+                ready=yes
+                if [ "$warned" != yes ] && [ "$(seconds "$left")" -lt 900 ]; then
+                    notify "Last call: $name ends in $(pretty "$left") ⏰" "Save your work, the job reaches its time limit soon."
+                    warned=yes
+                fi ;;
+            # No node: queued (again). With a node, the job may just be rewriting its status note.
+            waiting) [ -n "$node" ] || ready=no ;;
+        esac
+        new="$new$id ${ready:-no} ${warned:-no}"$'\n'
     done <<< "$1"
     printf '%s' "$new" > "$LAST_SEEN"
 }
@@ -271,25 +256,13 @@ footer() {
     echo "---"
     echo "Settings… | bash=\"$SELF\" param1=settings terminal=false"
     echo "Refresh | refresh=true"
-    update_line
+    echo "Update gimlet | bash=\"$SELF\" param1=update terminal=false"
     local quotes=("Shaken, not sbatch'd" "Idle nodes are empty glasses"
         "The login node is the designated driver" "Please compute responsibly" "Don't drink and srun"
         "May the cores be with you" "There's no place like ~")
     echo "---"
     # Each quote gets an equal share of the hour.
     echo "${quotes[10#$(date +%M) * ${#quotes[@]} / 60]} | size=11 color=$GREY"
-}
-
-# Offers an update when the repo's upstream branch has new commits. Fetches at most daily, in the background.
-update_line() {
-    local behind
-    git -C "$HERE" rev-parse -q --verify '@{u}' > /dev/null 2>&1 || return
-    if [ -z "$(find "$CONF_DIR/update-check" -mtime -1 2>/dev/null)" ]; then
-        touch "$CONF_DIR/update-check"
-        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git -C "$HERE" fetch -q < /dev/null > /dev/null 2>&1 &
-    fi
-    behind=$(git -C "$HERE" rev-list --count 'HEAD..@{u}' 2>/dev/null)
-    [ "${behind:-0}" -gt 0 ] && echo "✨ Update gimlet ($behind new) | bash=\"$SELF\" param1=update terminal=false"
 }
 
 # Takes a lock name and the command to run: re-runs gimlet as that command under the lock,
@@ -353,11 +326,6 @@ mount_line() {
     fi
 }
 
-# Ids of jobs being stopped. A mark older than a minute was left by a stop that died.
-stopping_ids() {
-    find "$STOPPING" -type f -mmin -1 -exec basename {} \; 2>/dev/null | paste -sd' ' -
-}
-
 # A job's submenu detail line: grey label, value aligned in a monospace column.
 # refresh=true keeps it enabled; macOS draws disabled lines all grey.
 detail() {
@@ -365,7 +333,7 @@ detail() {
 }
 
 menu() {
-    local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g mount_status
+    local jobs active running pending name id node left preset reason idle cpus mem p n c m t wn wc wm wt g mount_status
     # One menu run at a time, so two quick refreshes don't both see a change and notify twice.
     one_at_a_time menu menu
     [ "$SETTINGS" -nt "$SSH_CONFIG" ] && write_ssh_config ""
@@ -382,38 +350,33 @@ menu() {
         footer
         return
     fi
-    # A start or stop in progress; one older than a minute was left by a start or stop that died.
-    # Its redraw reuses the last job list, so it shows at once.
-    starting=$(find "$STARTING" -mmin -1 -exec cat {} \; 2>/dev/null)
-    stopping=$(stopping_ids)
-    if [ -n "$starting$stopping" ] && [ -f "$JOBS" ]; then
-        jobs=$(cat "$JOBS")
-    elif jobs=$(fetch); then
-        printf '%s' "$jobs" > "$JOBS"
-        notify_changes "$jobs"
-        write_ssh_config "$(awk -F'|' "$JOB_FIELDS"' state == "RUNNING" { print name }' <<< "$jobs")"
-    else
-        problem_menu offline "GenomeDK is not answering"
-        return
+    # While a start or stop is in progress, also one that began during the fetch, the last job list is shown.
+    if ! busy; then
+        jobs=$(fetch) || { problem_menu offline "GenomeDK is not answering"; return; }
+        if ! busy; then
+            printf '%s\n' "$jobs" > "$JOBS"
+            notify_changes "$jobs"
+            write_ssh_config "$(awk -F'|' '$3 == "open" || $3 == "idle" { print $1 }' <<< "$jobs")"
+        fi
     fi
+    jobs=$(cat "$JOBS")
 
-    rows=$(grouped_jobs "$jobs" "$stopping" "$starting")
     # Ending jobs are not counted. Waiting ones get an hourglass. Active ones can be stopped.
     running=0 pending=0 active=0
-    while IFS='|' read -r g name id _; do
+    while IFS='|' read -r name id g _; do
         case $g in waiting) pending=$((pending + 1)) ;; open|idle|paused) running=$((running + 1)) ;; *) continue ;; esac
         [ -n "$id" ] && active=$((active + 1))
-    done <<< "$rows"
+    done <<< "$jobs"
     mount_status=$(mount_state)
     echo "| $(pill "$running" "$pending" "$mount_status")"
     echo "---"
 
     # Lines with a submenu get a harmless refresh action: SwiftBar 2.1.1 greys out
     # action-less submenu lines when their text changes (swiftbar/SwiftBar#521).
-    while IFS='|' read -r g name id state node left preset reason conn cpus mem; do
+    while IFS='|' read -r name id g node left preset reason idle cpus mem; do
         case $g in
             open) echo "$name · 🍸 Sipping… | refresh=true" ;;
-            idle) echo "$name · 💤 Unused tab (${conn#idle }m) | refresh=true" ;;
+            idle) echo "$name · 💤 Unused tab (${idle}m) | refresh=true" ;;
             waiting) echo "$name · ⏳ Waiting | refresh=true" ;;
             paused) echo "$name · ⏸ Paused | refresh=true" ;;
             ending) echo "$name · 🧾 Closing tab… | color=$GREY"; continue ;;
@@ -424,7 +387,7 @@ menu() {
         case $g in
             open|idle)
                 echo "--Open VS Code | bash=\"$SELF\" param1=open param2=$name terminal=false"
-                echo "--Stop job | bash=\"$SELF\" param1=stop param2=$id param3=${conn%% *} terminal=false"
+                echo "--Stop job | bash=\"$SELF\" param1=stop param2=$id param3=$g terminal=false"
                 ;;
             *) echo "--Cancel | bash=\"$SELF\" param1=stop param2=$id terminal=false" ;;
         esac
@@ -434,8 +397,8 @@ menu() {
         if [ -n "$node" ]; then detail Node "$node"; else detail Waiting "$reason"; fi
         case $g in open|idle) detail "Time left" "$left" ;; esac
         detail "Job ID" "$id"
-    done <<< "$rows"
-    [ -n "$rows" ] && echo "---"
+    done <<< "$jobs"
+    [ -n "$jobs" ] && echo "---"
     # The submenu is the confirmation.
     if [ "$active" -gt 0 ]; then
         echo "Stop all jobs? | refresh=true"
@@ -546,7 +509,7 @@ settings_form() {
             "Login host" "$LOGIN_HOST" "" "SSH key" "$IDENTITY_FILE" "" \
             "Time limit" "$TIME" H:MM:SS "Idle time" "$IDLE_MINUTES" minutes)
         rc=$?
-        [ "$rc" = 2 ] && exec open -t "$SETTINGS"
+        [ "$rc" = 3 ] && exec open -t "$SETTINGS"
         [ "$rc" = 0 ] || return 0
         IFS='|' read -r USERNAME ACCOUNT LOGIN_HOST IDENTITY_FILE TIME IDLE_MINUTES <<< "$out"
         error=$(settings_problem)
@@ -581,12 +544,11 @@ start() {
     fi
     # One start at a time, so two quick clicks don't pick the same slot.
     one_at_a_time start start "$@"
-    # Show the start at once; submitting takes a few seconds. The note goes when start ends, but its
-    # drawn line stays until the next redraw (wait_start's when the job runs, or the next refresh).
-    # Only a failed start redraws at once.
-    echo "$preset" > "$STARTING"
-    trap 'rc=$?; rm -f "$STARTING"; [ "$rc" = 0 ] || refresh' EXIT
-    refresh
+    # Submitting takes a few seconds, so first add a waiting line without a job id, in the slot
+    # submit_script will pick: the lowest free one. It stays until the next redraw (wait_start's
+    # when the job runs, or the next refresh). Only a failed start redraws at once.
+    trap 'rc=$?; rm -f "$BUSY/$$"; [ "$rc" = 0 ] || refresh' EXIT
+    show_at_once 'NF { print; used[$1] = 1 } END { for (n = 1; ("gimlet-" n) in used; n++); print "gimlet-" n "||waiting|||||||" }'
 
     logged_in || die "not logged in to GenomeDK, run: gimlet login"
     args="--parsable --comment=$preset --account=$ACCOUNT --time=$time"
@@ -609,11 +571,11 @@ wait_start() {
 }
 
 stop() {
-    local id=${1:-} conn=${2:-}
+    local id=${1:-} group=${2:-}
     [[ $id =~ ^[1-9][0-9]*$ ]] || die "usage: gimlet stop <jobid>"
     # Only ever cancel our own gimlet jobs. Checked against the last job list, so the stop needs no extra ssh call.
     grep -q "^gimlet-[0-9]*|$id|" "$JOBS" 2>/dev/null || die "job $id is not one of your gimlet jobs"
-    if [ "$conn" = connected ]; then
+    if [ "$group" = open ]; then
         osascript -e 'display dialog "A VS Code window is connected to this job. Stop it anyway?" buttons {"Cancel", "Stop job"} default button "Cancel" with icon caution' >/dev/null || exit 0
     fi
     cancel "$id"
@@ -621,23 +583,17 @@ stop() {
 
 stop_all() {
     local ids
-    # Jobs already being stopped or ending are left out.
-    ids=$(grouped_jobs "$(cat "$JOBS" 2>/dev/null)" "$(stopping_ids)" "" | awk -F'|' '$1 != "ending" { print $3 }' | paste -sd' ' -)
+    ids=$(awk -F'|' '$2 != "" && $3 != "ending" { print $2 }' "$JOBS" 2>/dev/null | paste -sd' ' -)
     [ -n "$ids" ] || die "you have no gimlet jobs"
     cancel $ids
 }
 
-# Takes job ids and cancels them. They show as stopping at once; the marks go when this ends,
-# and the menu then asks GenomeDK.
+# Takes job ids and cancels them. They show as ending at once; the menu asks GenomeDK when this is done.
 cancel() {
     local out
-    mkdir -p "$STOPPING"
-    (cd "$STOPPING" && touch "$@")
-    trap "(cd '$STOPPING' && rm -f $*); refresh" EXIT
-    refresh
+    trap 'rm -f "$BUSY/$$"; refresh' EXIT
+    show_at_once -v ids=" $* " 'index(ids, " " $2 " ") { $3 = "ending" } 1'
     out=$(remote "scancel -u $USERNAME $* && rm -f$(printf ' ~/.gimlet/%s' "$@")" 2>&1) || die "could not stop job $*: $out"
-    # Drops them from the last job list, so a redraw that reuses it (while a start is in progress) doesn't count them again.
-    drop_jobs "$@" < "$JOBS" > "$JOBS.tmp" && mv "$JOBS.tmp" "$JOBS"
 }
 
 open_vscode() {
@@ -662,7 +618,7 @@ login() {
             refresh
         ) > /dev/null 2>&1 &
         watcher=$!
-        out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-login-askpass.sh" \
+        out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-askpass.sh" \
             GIMLET_LOGIN_ACCOUNT="$USERNAME@$LOGIN_HOST" \
             ssh -n -F "$SSH_CONFIG" -o BatchMode=no -o ConnectTimeout=10 -o ConnectionAttempts=1 gimlet-login true 2>&1)
         rc=$?
@@ -705,11 +661,12 @@ unmount_home() {
 
 # ProxyCommand for gimlet-N: finds the node of that slot's running job and connects to it.
 proxy() {
-    local host=${1:-} jobs node
+    local host=${1:-} node
+    [[ $host =~ ^gimlet-[0-9]+$ ]] || die "usage: gimlet proxy <gimlet-N>"
     logged_in || die "not logged in to GenomeDK. Use 'Log in to GenomeDK' in the gimlet menu."
     # stdin is the connection being proxied, so the lookup must not read from it.
-    jobs=$(fetch < /dev/null) || die "GenomeDK is not answering"
-    node=$(awk -F'|' -v h="$host" "$JOB_FIELDS"' name == h && state == "RUNNING" { print node; exit }' <<< "$jobs")
+    node=$(remote "squeue -u $USERNAME -n $host -t RUNNING,RESIZING -h -o '%u|%N'" < /dev/null) || die "GenomeDK is not answering"
+    node=$(awk -F'|' -v u="$USERNAME" '$1 == u { print $2; exit }' <<< "$node")
     [ -n "$node" ] || die "$host has no running job. Start one from the gimlet menu."
     exec ssh -F "$SSH_CONFIG" -o BatchMode=yes -W "$node:22" gimlet-login
 }

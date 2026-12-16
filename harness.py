@@ -63,7 +63,31 @@ cat > /dev/null
 touch "$FAKE/connected"
 echo 'login banner'
 ''',
-    "squeue": '[ "$FAKE_SQUEUE" = yes ] || exit 1\ncat "$FAKE/queue"\n',
+    # The queue file has fetch's columns; this applies -n, -t and -o like the real one.
+    "squeue": r'''[ "$FAKE_SQUEUE" = yes ] || exit 1
+name="" states="" format=""
+while [ $# -gt 0 ]; do
+    case $1 in
+        -n) name=$2; shift 2 ;;
+        -t) states=$2; shift 2 ;;
+        -o) format=$2; shift 2 ;;
+        -u) shift 2 ;;
+        *) shift ;;
+    esac
+done
+awk -F'|' -v name="$name" -v states="$states" -v format="$format" '
+    (name == "" || $2 == name) && (states == "" || index("," states ",", "," $3 ",")) {
+        n = split(format, want, "|"); out = ""
+        for (i = 1; i <= n; i++) out = out (i > 1 ? "|" : "") $index("ijTNLkruCm", substr(want[i], 2))
+        print out
+    }' "$FAKE/queue"
+''',
+    # The job runs at once, so gimlet's wait for its first note ends.
+    "sbatch": r'''echo "sbatch $*" >> "$FAKE/calls"
+cat > /dev/null
+echo 'idle 0' > ~/.gimlet/500
+echo 500
+''',
     "scancel": 'echo "scancel $*" >> "$FAKE/calls"\n',
     "mount": r'''[ -f "$FAKE/mounted" ] || exit 0
 printf 'test-user@login.example:/home/test-user on %s (macfuse, local)\n' "$HOME/GenomeDK"
@@ -95,12 +119,11 @@ rm -f "$FAKE/mounted"
     "osascript": r'''case "$*" in
     *gimlet-pill.js*) printf '%s %s %s' "$4" "$5" "$6" > "$8"; exit ;;
 esac
-echo "dialog $*" >> "$FAKE/calls"
+echo "dialog $(tr '\n' ' ' <<< "$*")" >> "$FAKE/calls"
 [ "$FAKE_DIALOG" != 0 ] || printf ' 012345 \n'
 exit "$FAKE_DIALOG"
 ''',
-    # No upstream, so gimlet's own update check stays off the network.
-    "git": "exit 1\n",
+    "git": 'echo "git $*" >> "$FAKE/calls"\n',
 }
 
 
@@ -117,6 +140,7 @@ class Gimlet:
         for path in (self.conf, self.mountpoint, self.fake / "bin", self.fake / "remote" / ".gimlet"):
             path.mkdir(parents=True)
         (self.conf / "settings").write_text(SETTINGS)
+        os.utime(self.conf / "settings", (1e9, 1e9))  # older than any mark gimlet makes
         for name, script in FAKES.items():
             executable = self.fake / "bin" / name
             executable.write_text("#!/bin/bash\n" + script)
@@ -129,9 +153,12 @@ class Gimlet:
         self._directory.cleanup()
 
     def run(self, *args, connected=True, auth="Permission denied", jobs=(), squeue="yes", mounted=False,
-            health="healthy", sshfs="ok", unmount="yes", dialog=0, stdin=""):
+            health="healthy", sshfs="ok", unmount="yes", dialog=0, stdin="", keep_refusal=False):
         """auth: silent, slow (connected before ssh returns), prompt, or the error ssh fails with.
-        jobs: (id, name, state, node, reason, status note) each."""
+        jobs: (id, name, state, node, reason, status note) each.
+        keep_refusal: remember a login GenomeDK refused in an earlier run."""
+        if not keep_refusal:
+            (self.conf / "login-needed").unlink(missing_ok=True)
         (self.fake / "calls").write_text("")
         (self.fake / "attempted").unlink(missing_ok=True)
         for name, present in (("connected", connected), ("mounted", mounted)):

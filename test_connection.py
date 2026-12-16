@@ -1,5 +1,7 @@
 """Run with python3 test_connection.py; SSH is mocked, no cluster login is opened."""
 
+import os
+
 from harness import Gimlet, pill
 
 
@@ -31,6 +33,26 @@ with Gimlet() as gimlet:
         assert len(gimlet.calls("ssh")) == 2 and not gimlet.calls("dialog")
         assert "reconnect failed: " + reason in log.read_text().splitlines()[-1]
 
+    # A refused login is not tried again until a real login or new settings; a network error is.
+    for auth, tries in (("prompt", 1), ("Permission denied", 1), ("Connection timed out", 2)):
+        gimlet.run("menu", connected=False, auth=auth)
+        assert len(gimlet.calls("ssh")) == 2
+        lines = len(log.read_text().splitlines())
+        result = gimlet.run("menu", connected=False, auth=auth, keep_refusal=True)
+        assert len(gimlet.calls("ssh")) == tries and "param1=login" in result.stdout, (auth, gimlet.calls())
+        assert len(log.read_text().splitlines()) == lines  # Repeats are not logged.
+    refused = gimlet.conf / "login-needed"
+    gimlet.run("menu", connected=False)
+    assert refused.exists()
+    gimlet.run("menu", keep_refusal=True)
+    assert not refused.exists()
+    gimlet.run("menu", connected=False)
+    (gimlet.conf / "settings").touch()
+    os.utime(refused, (1e9, 1e9))
+    gimlet.run("menu", connected=False, keep_refusal=True)
+    assert len(gimlet.calls("ssh")) == 2
+    os.utime(gimlet.conf / "settings", (1e9, 1e9))
+
     # The lookup and the silent login leave the proxied connection's stdin alone.
     result = gimlet.run("proxy", "gimlet-1", connected=False, auth="silent", jobs=[job], stdin="SSH payload\n")
     assert result.returncode == 0 and result.stdout == "SSH payload\n", result
@@ -42,6 +64,11 @@ with Gimlet() as gimlet:
     assert result.returncode == 1 and not result.stdout
     assert "not logged in to GenomeDK" in result.stderr
     assert len(gimlet.calls("ssh")) == 2
+
+    for host, jobs in (("gimlet-2", [job]), ("gimlet-1", [(123, "gimlet-1", "PENDING", "", "Resources", "")]),
+                       ("gimlet-1; true", [job])):
+        result = gimlet.run("proxy", host, jobs=jobs, stdin="SSH payload\n")
+        assert result.returncode == 1 and not result.stdout, result
 
     result = gimlet.run("menu", connected=False)
     assert result.returncode == 0 and not result.stderr, result

@@ -1,13 +1,13 @@
-// A small form: one window with labeled fields, for the custom order and the settings.
-// Usage: osascript -l JavaScript gimlet-form.js <title> <emoji> <ok button> <extra button> <error> \
-//            <label> <value> <hint> [<label> <value> <hint> ...]
-// Prints the field values joined by "|" on OK; exits with 1 on Cancel, 2 on the extra button
-// (left out when empty).
+// A small form: one window with labeled fields, for the custom order, the settings and the login prompts.
+// Usage: osascript -l JavaScript gimlet-form.js <title> <emoji> <ok button> <extra button> <text> \
+//            [<label> <value> <hint> ...]
+// The hint "hidden" makes a password field. Prints the field values joined by "|" on OK; exits with
+// 2 on Cancel, 3 on the extra button (left out when empty). osascript itself exits with 1 on errors.
 ObjC.import('AppKit');
 ObjC.import('stdlib');
 
 function run(argv) {
-    const [title, emoji, ok, extra, error, ...rest] = argv;
+    const [title, emoji, ok, extra, text, ...rest] = argv;
     const rows = [];
     for (let i = 0; i < rest.length; i += 3) rows.push(rest.slice(i, i + 3));
     // Brings the window to the front, even when run from the menu bar.
@@ -17,7 +17,7 @@ function run(argv) {
 
     const alert = $.NSAlert.alloc.init;
     alert.messageText = title;
-    alert.informativeText = error;
+    alert.informativeText = text;
     // The emoji as the icon, in place of the app's.
     const icon = $.NSImage.alloc.initWithSize($.NSMakeSize(64, 64));
     const attrs = $.NSMutableDictionary.dictionary;
@@ -36,8 +36,8 @@ function run(argv) {
         const y = (rows.length - 1 - i) * rowH;
         const name = $.NSTextField.labelWithString(label);
         name.frame = $.NSMakeRect(0, y + 3, labelW, 20);
-        const field = $.NSTextField.textFieldWithString(value);
-        field.frame = $.NSMakeRect(labelW + 5, y, fieldW, 24);
+        const field = (unit === 'hidden' ? $.NSSecureTextField : $.NSTextField).alloc.initWithFrame($.NSMakeRect(labelW + 5, y, fieldW, 24));
+        field.stringValue = value;
         const hint = $.NSTextField.labelWithString(unit);
         hint.frame = $.NSMakeRect(labelW + fieldW + 12, y + 3, w - labelW - fieldW - 12, 20);
         hint.textColor = $.NSColor.secondaryLabelColor;
@@ -46,12 +46,14 @@ function run(argv) {
     });
     // Tab moves down the fields.
     fields.forEach((f, i) => f.nextKeyView = fields[(i + 1) % fields.length]);
-    alert.accessoryView = view;
-    alert.layout;
-    alert.window.initialFirstResponder = fields[0];
+    if (fields.length) {
+        alert.accessoryView = view;
+        alert.layout;
+        alert.window.initialFirstResponder = fields[0];
+    }
 
     const button = alert.runModal;
-    if (button === $.NSAlertSecondButtonReturn) $.exit(1);
-    if (button === $.NSAlertThirdButtonReturn) $.exit(2);
-    return fields.map(f => f.stringValue.js.trim()).join('|');
+    if (button === $.NSAlertSecondButtonReturn) $.exit(2);
+    if (button === $.NSAlertThirdButtonReturn) $.exit(3);
+    return fields.map((f, i) => rows[i][2] === 'hidden' ? f.stringValue.js : f.stringValue.js.trim()).join('|');
 }

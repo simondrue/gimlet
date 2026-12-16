@@ -12,7 +12,7 @@ gimlet is a macOS menu bar tool that starts, shows and stops these jobs, and let
 
 - A **SwiftBar plugin** written in shell, so users can read and change it.
 - Launches at login: `install.sh` adds SwiftBar to macOS Login Items (SwiftBar's own setting can't be set from a script).
-- Installed with `install.sh` (installs SwiftBar via brew, writes a small plugin file that runs `gimlet menu`, asks for username and account). A README documents the manual steps.
+- Installed with `install.sh`; the README documents the steps.
 - Not chosen: a native Swift app (it could wrap the same scripts later), Python/rumps, xbar (both unmaintained).
 
 ## Menu bar icon
@@ -53,7 +53,7 @@ Unmount GenomeDK          (when mounted, even logged out)
 ───
 Settings…
 Refresh
-Update gimlet             (when the git remote has new commits; else "gimlet is up to date", click to check now)
+Update gimlet             (always there; runs `git pull --ff-only`)
 Log in to GenomeDK        (only when the connection is down)
 ```
 
@@ -105,9 +105,9 @@ Settings live in a plain config file (`~/.config/gimlet/settings`). **Settings�
 
 - gimlet owns one file (`~/.config/gimlet/ssh_config`), pulled in by an `Include` line in `~/.ssh/config`. The user's own config is otherwise untouched.
 - That file holds a `Host gimlet-*` entry. A small helper (a ProxyCommand) looks up the slot's node through `squeue` when you connect and **refuses** if that slot has no running job.
-- VS Code's host list skips wildcard entries, so each menu refresh also writes an empty `Host gimlet-N` line per running job. The file is only rewritten when that list or the settings change.
+- VS Code's host list skips wildcard entries, so each menu refresh also writes an empty `Host gimlet-N` line per open job. The file is only rewritten when that list or the settings change.
 - One shared login connection (ControlMaster/ControlPersist) through the login node is used by the plugin's status checks and by all VS Code windows.
-- If the shared connection dies, the next connection check tries one silent login (5-second connection timeout). If it fails, the icon turns red, and **Log in to GenomeDK** uses a native AppKit askpass dialog for 2FA or key passphrases. Cancel stops SSH without submitting an empty answer. Explicit menu logins are serialized; `gimlet login` keeps terminal prompts. Status checks never prompt. Recovery successes and failures, including SSH errors, are timestamped in `~/.config/gimlet/connection.log`.
+- If the shared connection dies, the next connection check (the 2-minute menu refresh or VS Code's proxy) tries one silent login with a 5-second timeout. Network errors are retried at the next check. Once GenomeDK refuses the login or asks for input, gimlet stops trying (`~/.config/gimlet/login-needed`) until the next real login or a change in the settings, so it doesn't send failed logins all night.
 
 ## Mount
 
@@ -126,6 +126,7 @@ Settings live in a plain config file (`~/.config/gimlet/settings`). **Settings�
 
 - Watchdog: counts user-owned `sshd: user@…` / `sshd-session: user@…` processes on the node once a minute, and writes `connected` / `idle N` to `~/.gimlet/<jobid>` on GenomeDK (only when it changes; the file is removed when the job ends). The menu reads these files in the same ssh call as `squeue` and removes any left by jobs that are gone. Status needs no Slurm calls. Job output goes to `/dev/null`.
 - The menu refreshes every 2 minutes (plugin file `gimlet.2m.sh`). Waiting for a new job to start asks Slurm nothing: `gimlet start` creates the job's status file empty right after `sbatch`, and a background ssh command reads it every 5 s (for up to an hour) until the job's first write, then redraws the menu. The file must exist beforehand: the login node sees a new file on the shared home up to ~45 s late, but a write into an existing file within a second when it is reopened (measured). No refresh on open (`swiftbar.refreshOnOpen`): SwiftBar waits for the plugin before showing the menu.
-- Starting a job shows `gimlet-N · ⏳ Waiting` (the slot it will get: the lowest free one in the last job list) within a second: `gimlet start` writes a local note and redraws, and that redraw reuses the last job list instead of asking GenomeDK. The line stays until the job runs (wait_start redraws) or the next refresh; only a failed start redraws at once. Menu items that run start or stop don't also carry `refresh=true`, since those commands redraw by themselves.
+- Starts and stops show within a second: gimlet changes the last job list (`~/.config/gimlet/jobs`: adds a waiting line in the lowest free slot, or marks a job as ending), puts a mark in `~/.config/gimlet/busy/` and redraws. While there is a mark, the menu shows that list instead of asking GenomeDK. A started job's line stays until the job runs (wait_start redraws) or the next refresh; only a failed start redraws at once. Menu items that run start or stop don't also carry `refresh=true`, since those commands redraw by themselves.
+- `fetch` turns Slurm's job states into the menu's groups (waiting, open, idle, paused, ending); everything after it uses only the groups.
 - Notifications go through SwiftBar's `swiftbar://notify` URL, so they show SwiftBar's icon (`osascript display notification` shows Script Editor's). SwiftBar needs notification permission in System Settings.
-- Connection checks first test the shared connection (`ssh -O check`), then try one noninteractive login if it is missing. The menu's normal 2-minute refresh provides later attempts; VS Code's proxy uses the same check. Reconnect uses `ssh -n` so it cannot consume proxied SSH traffic, and writes no output to that traffic.
+- The silent login uses `ssh -n` so it cannot consume proxied SSH traffic, and writes no output to that traffic. A failed askpass alone can make ssh send an empty answer, so `gimlet-askpass.sh` kills ssh instead, both when it refuses a silent login and when the login dialog is cancelled. Results are logged in `~/.config/gimlet/connection.log`, without repeats.
