@@ -34,6 +34,8 @@ Mount recovery runs before the normal pill is drawn; the pill and menu reuse tha
 ## Menu
 
 ```
+Log in to GenomeDK…       (only when the connection is down; replaces the job lines, Start and Stop all)
+───
 gimlet-1 · 🍸 Sipping…
    ├ Open VS Code
    ├ Stop job
@@ -44,17 +46,15 @@ gimlet-2 · ⏳ Waiting
    ├ ───
    └ Preset: pitcher      (small grey details: Cores, Mem, Waiting: <reason>, Job ID)
 ───
-Stop all jobs? ▸  Yes, stop N jobs   (whenever there are jobs; the submenu is the confirmation)
-───
 Start new job ▸  single / double / pitcher / shot / Custom order…   (greyed out while a job is waiting)
+Stop all jobs? ▸  Yes, stop N jobs   (whenever there are jobs; the submenu is the confirmation)
 ───
 Mount GenomeDK            (logged in and not mounted; greyed "(needs sshfs)" without sshfs)
 Unmount GenomeDK          (when mounted, even logged out)
 ───
-Settings…
 Refresh
+Settings…
 Update gimlet             (always there; runs `git pull --ff-only`)
-Log in to GenomeDK        (only when the connection is down)
 ```
 
 - Job lines, by Slurm state:

@@ -254,8 +254,8 @@ notify_changes() {
 
 footer() {
     echo "---"
-    echo "Settings… | bash=\"$SELF\" param1=settings terminal=false"
     echo "Refresh | refresh=true"
+    echo "Settings… | bash=\"$SELF\" param1=settings terminal=false"
     echo "Update gimlet | bash=\"$SELF\" param1=update terminal=false"
     local quotes=("Shaken, not sbatch'd" "Idle nodes are empty glasses"
         "The login node is the designated driver" "Please compute responsibly" "Don't drink and srun"
@@ -399,14 +399,6 @@ menu() {
         detail "Job ID" "$id"
     done <<< "$jobs"
     [ -n "$jobs" ] && echo "---"
-    # The submenu is the confirmation.
-    if [ "$active" -gt 0 ]; then
-        echo "Stop all jobs? | refresh=true"
-        if [ "$active" = 1 ]; then n="1 job"; else n="$active jobs"; fi
-        echo "--Yes, stop $n | bash=\"$SELF\" param1=stop-all terminal=false"
-        echo "---"
-    fi
-
     # Greyed out (no action) while a job is waiting: it may have no node yet, so a new
     # job can't be kept off it. start refuses too, in case this menu is out of date.
     if [ "$pending" -gt 0 ]; then
@@ -429,6 +421,12 @@ menu() {
                 "$wn" "$n" "$wc" "$c" "$wm" "$m" "$wt" "$t" "$g" "$SELF" "$n"
         done
         echo "--Custom order… | bash=\"$SELF\" param1=start param2=custom terminal=false"
+    fi
+    # The submenu is the confirmation.
+    if [ "$active" -gt 0 ]; then
+        echo "Stop all jobs? | refresh=true"
+        if [ "$active" = 1 ]; then n="1 job"; else n="$active jobs"; fi
+        echo "--Yes, stop $n | bash=\"$SELF\" param1=stop-all terminal=false"
     fi
     mount_line yes "$mount_status"
     footer
