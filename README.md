@@ -62,10 +62,10 @@ If the icon stops updating until you open the menu, quit and reopen SwiftBar.
 | Piece | What it does |
 |---|---|
 | `gimlet` | All logic: menu output, start/stop, opening VS Code, and the ssh helper that finds a slot's node. |
-| `gimlet-askpass.sh` | Answers ssh's login prompts: with a dialog for a menu login, by refusing for an automatic reconnect. |
-| `gimlet-form.js` | The Custom order, Settings and login windows. |
-| `gimlet-pill.js` | Draws the menu bar icon. |
-| `gimlet-job.sh` | The Slurm job. It exits after `IDLE_MINUTES` without an ssh connection from you to its node. |
+| `lib/gimlet-askpass.sh` | Answers ssh's login prompts: with a dialog for a menu login, by refusing for an automatic reconnect. |
+| `lib/gimlet-form.js` | The Custom order, Settings and login windows. |
+| `lib/gimlet-pill.js` | Draws the menu bar icon. |
+| `lib/gimlet-job.sh` | The Slurm job. It exits after `IDLE_MINUTES` without an ssh connection from you to its node. |
 | `~/.config/gimlet/ssh_config` | Generated. `gimlet-login` is the shared connection to the login node; `gimlet-*` connects to a job's node through it. |
 
 The reasons behind it are in [docs/design.md](docs/design.md).

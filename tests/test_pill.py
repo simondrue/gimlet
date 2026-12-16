@@ -1,4 +1,4 @@
-"""Run with python3 test_pill.py; menu inputs are mocked, PNGs use the real macOS renderer."""
+"""Run with python3 tests/test_pill.py; menu inputs are mocked, PNGs use the real macOS renderer."""
 
 from pathlib import Path
 import struct
@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory(prefix="gimlet-pill-") as directory:
         widths = {}
         for active, pending in ((0, 0), (2, 0), (0, 1), (2, 1), (12, 10)):
             png = Path(directory) / f"{active}-{pending}.png"
-            subprocess.run(["osascript", "-l", "JavaScript", str(HERE / "gimlet-pill.js"),
+            subprocess.run(["osascript", "-l", "JavaScript", str(HERE / "lib/gimlet-pill.js"),
                             str(active), str(pending), "mounted", fg, str(png)],
                            check=True, capture_output=True, timeout=10)
             width, height = struct.unpack(">II", png.read_bytes()[16:24])

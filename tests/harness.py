@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from urllib.parse import parse_qs, urlparse
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent
 
 SETTINGS = """USERNAME=test-user
 ACCOUNT=test-account

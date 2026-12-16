@@ -1,4 +1,4 @@
-"""Run with python3 test_connection.py; SSH is mocked, no cluster login is opened."""
+"""Run with python3 tests/test_connection.py; SSH is mocked, no cluster login is opened."""
 
 import os
 

@@ -1,4 +1,4 @@
-"""Run with python3 test_mount.py; no real mounts or cluster connections are used."""
+"""Run with python3 tests/test_mount.py; no real mounts or cluster connections are used."""
 
 import time
 

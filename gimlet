@@ -93,7 +93,7 @@ pill() {
     for mode in light dark; do
         [ $mode = light ] && fg="#1D1D1F" || fg="#FFFFFF"
         file="$CONF_DIR/icons/jobs-$running-$pending-$status-$mode.png"
-        [ "$file" -nt "$HERE/gimlet-pill.js" ] || osascript -l JavaScript "$HERE/gimlet-pill.js" "$running" "$pending" "$status" "$fg" "$file"
+        [ "$file" -nt "$HERE/lib/gimlet-pill.js" ] || osascript -l JavaScript "$HERE/lib/gimlet-pill.js" "$running" "$pending" "$status" "$fg" "$file"
         images="$images${images:+,}$(base64 -i "$file")"
     done
     echo "image=$images"
@@ -140,7 +140,7 @@ logged_in() {
     ssh -F "$SSH_CONFIG" -O check gimlet-login 2>/dev/null && { rm -f "$LOGIN_NEEDED"; return 0; }
     [ "$LOGIN_NEEDED" -nt "$SETTINGS" ] && return 1
     # Allow prompt-free keyboard-interactive auth, but refuse any actual prompts.
-    if out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-askpass.sh" \
+    if out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/lib/gimlet-askpass.sh" \
         ssh -n -F "$SSH_CONFIG" -o BatchMode=no -o ConnectTimeout=5 -o ConnectionAttempts=1 gimlet-login true 2>&1 > /dev/null); then
         log_connection "reconnected"
         return 0
@@ -449,7 +449,7 @@ while grep -q "^gimlet-$slot|" <<< "$jobs"; do slot=$((slot + 1)); done
 exclude=$(awk -F'|' '$3 != "" { print $3 }' <<< "$jobs" | paste -sd, -)
 id=$(sbatch $args --job-name=gimlet-$slot ${exclude:+--exclude=$exclude} <<'GIMLET_JOB'
 REMOTE
-    cat "$HERE/gimlet-job.sh"
+    cat "$HERE/lib/gimlet-job.sh"
     cat <<'REMOTE'
 GIMLET_JOB
 ) || exit 1
@@ -478,7 +478,7 @@ gpu_time() {
 # Shows the custom order form until its values are valid, then prints "cores mem time gpus". Fails on Cancel.
 custom_form() {
     local cpus=4 mem=8 time=$TIME gpus=0 error="" out
-    while out=$(osascript -l JavaScript "$HERE/gimlet-form.js" "What is your poison?" 🧪 Order "" "$error" \
+    while out=$(osascript -l JavaScript "$HERE/lib/gimlet-form.js" "What is your poison?" 🧪 Order "" "$error" \
             Cores "$cpus" "" Memory "$mem" G Time "$time" H:MM:SS GPUs "$gpus" "0 for none, max 2h"); do
         IFS='|' read -r cpus mem time gpus <<< "$out"
         error=$(custom_error "$cpus" "$mem" "$time" "$gpus")
@@ -504,7 +504,7 @@ settings_problem() {
 settings_form() {
     local error="" out rc
     while true; do
-        out=$(osascript -l JavaScript "$HERE/gimlet-form.js" Settings ⚙️ Save "Edit presets in file…" "$error" \
+        out=$(osascript -l JavaScript "$HERE/lib/gimlet-form.js" Settings ⚙️ Save "Edit presets in file…" "$error" \
             Username "$USERNAME" "" Account "$ACCOUNT" project \
             "Login host" "$LOGIN_HOST" "" "SSH key" "$IDENTITY_FILE" "" \
             "Time limit" "$TIME" H:MM:SS "Idle time" "$IDLE_MINUTES" minutes)
@@ -618,7 +618,7 @@ login() {
             refresh
         ) > /dev/null 2>&1 &
         watcher=$!
-        out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-askpass.sh" \
+        out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/lib/gimlet-askpass.sh" \
             GIMLET_LOGIN_ACCOUNT="$USERNAME@$LOGIN_HOST" \
             ssh -n -F "$SSH_CONFIG" -o BatchMode=no -o ConnectTimeout=10 -o ConnectionAttempts=1 gimlet-login true 2>&1)
         rc=$?
