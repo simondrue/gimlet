@@ -5,8 +5,6 @@ import time
 from harness import Gimlet, pill
 
 
-GREEN, GREY, RED = "#34C759", "#8E8E93", "#FF3B30"
-
 with Gimlet() as gimlet:
     unmount = f"diskutil umount force {gimlet.mountpoint}"
 
@@ -18,22 +16,22 @@ with Gimlet() as gimlet:
     def offers(output):
         return [action for action in ("mount", "unmount") if f"param1={action} " in output]
 
-    # The dot, the offered action and the recovery steps, for each mount health.
-    for options, dot, action, steps in (
-        (dict(mounted=False, health="error"), GREY, "mount", []),
-        (dict(mounted=True), GREEN, "unmount", ["probe"]),
-        (dict(mounted=True, health="error"), GREY, "mount", ["probe", "probe", unmount]),
-        (dict(mounted=True, health="error", unmount="no"), RED, "unmount", ["probe", "probe", unmount]),
+    # The status icon, the offered action and the recovery steps, for each mount health.
+    for options, status, action, steps in (
+        (dict(mounted=False, health="error"), "unmounted", "mount", []),
+        (dict(mounted=True), "mounted", "unmount", ["probe"]),
+        (dict(mounted=True, health="error"), "unmounted", "mount", ["probe", "probe", unmount]),
+        (dict(mounted=True, health="error", unmount="no"), "offline", "unmount", ["probe", "probe", unmount]),
     ):
         output = menu(**options)
-        assert pill(output) == "0 0 " + dot, (options, pill(output))
+        assert pill(output) == "0 0 " + status, (options, pill(output))
         assert offers(output) == [action], output
-        assert ("not responding" in output) == (dot == RED), output
+        assert ("not responding" in output) == (status == "offline"), output
         assert gimlet.calls("probe", "diskutil") == steps, gimlet.calls()
         assert not gimlet.calls("sshfs", "open")
         notes = gimlet.calls("notify")
         assert len(notes) == (unmount in steps), notes
-        if dot == RED:
+        if status == "offline":
             assert "Could not reset" in notes[0] and "Device busy" in notes[0], notes
         elif notes:
             assert "was unmounted" in notes[0], notes
@@ -42,7 +40,7 @@ with Gimlet() as gimlet:
     for options, action in ((dict(mounted=True), ["unmount"]), (dict(mounted=True, health="error"), []),
                             (dict(mounted=False), [])):
         output = menu(connected=False, **options)
-        assert pill(output) == "0 0 " + RED and offers(output) == action, output
+        assert pill(output) == "0 0 login" and offers(output) == action, output
         assert len(gimlet.calls("notify")) == (options.get("health") == "error")
 
     started = time.monotonic()

@@ -17,15 +17,19 @@ gimlet is a macOS menu bar tool that starts, shows and stops these jobs, and let
 
 ## Menu bar icon
 
-A pill with a coloured mount/connection dot and filled grey play/hourglass symbols for running/waiting job counts (drawn by `gimlet-pill.js`). Zero counts and their symbols are hidden. Subtle separators divide the dot and each visible job group. With no counts, the outline is circular. Light/dark variants keep the same grey symbols and use dark/light numbers.
+A pill with a mount/connection status icon and filled grey play/hourglass symbols for running/waiting job counts (drawn by `gimlet-pill.js`). Zero counts and their symbols are hidden. Subtle separators divide the status icon and each visible job group. With no counts, the outline is circular. Light/dark variants keep the same grey symbols and use dark/light numbers.
 
-| Colour | Meaning |
+| Icon | Meaning |
 |---|---|
-| 🟢 green | GenomeDK mounted and responding |
-| ⚪ grey | GenomeDK unmounted |
-| 🔴 red | logged out (needs a 2FA login), GenomeDK not answering, or dead mount could not be reset |
+| grey dot | GenomeDK mounted and responding |
+| open amber ring | GenomeDK unmounted |
+| three grey dots | just logged in, loading jobs |
+| amber padlock | logged out (needs a 2FA login) |
+| red triangle | something is wrong: GenomeDK not answering, or dead mount could not be reset |
 
-Mount recovery runs before the normal pill is drawn; the pill and menu reuse that checked state. Login/offline failures show a red dot without counts; details remain in the menu. Job counts do not affect the dot colour.
+Grey means nothing to do, amber means log in or mount, red means something is wrong.
+
+Mount recovery runs before the normal pill is drawn; the pill and menu reuse that checked state. Logged out and GenomeDK not answering show no counts; details remain in the menu. Job counts do not affect the status icon.
 
 ## Menu
 

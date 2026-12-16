@@ -1,6 +1,6 @@
 """Run with python3 test_connection.py; SSH is mocked, no cluster login is opened."""
 
-from harness import Gimlet
+from harness import Gimlet, pill
 
 
 job = (123, "gimlet-1", "RUNNING", "cn-test", "None", "connected")
@@ -55,11 +55,27 @@ with Gimlet() as gimlet:
     assert "Key passphrase:" in dialogs and "Verification code:" in dialogs
     assert gimlet.calls()[-1] == "refresh"
     for option in ("-n", "BatchMode=no", "ConnectTimeout=10", "ConnectionAttempts=1"):
-        assert option in gimlet.calls("ssh")[0], gimlet.calls("ssh")
+        assert any(option in call for call in gimlet.calls("ssh") if call.endswith(" true")), gimlet.calls("ssh")
 
     result = gimlet.run("login", "gui", connected=False, auth="silent")
     assert result.returncode == 0 and gimlet.calls()[-1] == "refresh", result
     assert not gimlet.calls("dialog")  # No dialog if SSH does not need input.
+
+    # The menu is redrawn once connected, and again when the login is done.
+    result = gimlet.run("login", "gui", connected=False, auth="slow")
+    assert result.returncode == 0 and not result.stderr, result
+    assert len(gimlet.calls("refresh")) == 2 and gimlet.calls()[-1] == "refresh", gimlet.calls()
+    loading = gimlet.conf / "loading"
+    assert not loading.exists()
+
+    # In between, the padlock is gone without waiting for the job list.
+    loading.touch()
+    result = gimlet.run("menu", jobs=[job])
+    assert pill(result.stdout) == "0 0 loading" and "loading jobs" in result.stdout, result
+    assert len(gimlet.calls("ssh")) == 1, gimlet.calls()
+    loading.unlink()
+    result = gimlet.run("menu", jobs=[job])
+    assert pill(result.stdout) == "1 0 unmounted" and "loading jobs" not in result.stdout, result
 
     result = gimlet.run("login", "gui", connected=False, auth="prompt", dialog=2)
     assert result.returncode == 0 and not gimlet.calls("refresh", "notify"), result

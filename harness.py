@@ -50,6 +50,7 @@ fi
 [ "$batch" = no ] || { echo 'Permission denied (keyboard-interactive).' >&2; exit 255; }
 case $FAKE_AUTH in
     silent) ;;
+    slow) touch "$FAKE/connected"; sleep 2 ;;
     prompt)
         for prompt in 'Key passphrase:' 'Verification code:'; do
             # OpenSSH can send an empty answer even when askpass fails.
@@ -129,7 +130,7 @@ class Gimlet:
 
     def run(self, *args, connected=True, auth="Permission denied", jobs=(), squeue="yes", mounted=False,
             health="healthy", sshfs="ok", unmount="yes", dialog=0, stdin=""):
-        """auth: silent, prompt, or the error ssh fails with.
+        """auth: silent, slow (connected before ssh returns), prompt, or the error ssh fails with.
         jobs: (id, name, state, node, reason, status note) each."""
         (self.fake / "calls").write_text("")
         (self.fake / "attempted").unlink(missing_ok=True)
@@ -170,6 +171,6 @@ class Gimlet:
 
 
 def pill(menu):
-    """The pill on a menu's first line, as "running waiting colour"."""
+    """The pill on a menu's first line, as "running waiting status"."""
     image = menu.splitlines()[0].removeprefix("| image=").split(",")[0]
     return base64.b64decode(image).decode()

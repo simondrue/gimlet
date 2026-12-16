@@ -1,10 +1,10 @@
-// Draws the status dot and nonzero job counts with play/hourglass symbols.
-// Usage: osascript -l JavaScript gimlet-pill.js <running> <waiting> <dot #hex> <text #hex> <out.png>
+// Draws the status icon and nonzero job counts with play/hourglass symbols.
+// Usage: osascript -l JavaScript gimlet-pill.js <running> <waiting> <status> <text #hex> <out.png>
 ObjC.import('AppKit');
 
 function run(argv) {
     const [running, waiting] = argv.slice(0, 2).map(Number);
-    const [dot, fg, out] = argv.slice(2);
+    const [status, fg, out] = argv.slice(2);
     const color = (hex, alpha) => {
         const n = parseInt(hex.slice(1), 16);
         return $.NSColor.colorWithSRGBRedGreenBlueAlpha((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255, alpha);
@@ -17,10 +17,10 @@ function run(argv) {
     const label = n => $.NSString.alloc.initWithUTF8String(String(n));
     const size = n => label(n).sizeWithAttributes(attrs);
 
-    const h = 16, dotSize = 7, pad = 6, gap = 12, scale = 2;
+    const h = 16, iconSize = 7, pad = 6, gap = 12, scale = 2;
     const runningWidth = running ? 7 + 3 + size(running).width : 0;
     const waitingWidth = waiting ? 6.5 + 3 + size(waiting).width : 0;
-    const w = (running || waiting) ? Math.ceil(pad + dotSize + gap + runningWidth +
+    const w = (running || waiting) ? Math.ceil(pad + iconSize + gap + runningWidth +
         ((running && waiting) ? gap : 0) + waitingWidth + pad) : h;
 
     // Drawn at 2x for Retina; setSize makes it show at w x h points.
@@ -38,39 +38,92 @@ function run(argv) {
     pill.setLineWidth(1);
     pill.stroke;
 
-    color(dot, 1).setFill;
-    const dotX = (running || waiting) ? pad : (h - dotSize) / 2;
-    $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(dotX, (h - dotSize) / 2, dotSize, dotSize)).fill;
+    // Grey: nothing to do. Amber: log in or mount. Red: something is wrong.
+    const tint = color({login: '#FF9500', unmounted: '#FF9500', offline: '#FF3B30'}[status] || '#8E8E93', 1);
+    tint.setFill;
+    tint.setStroke;
+    const x = (running || waiting) ? pad : (h - iconSize) / 2;
+    const icon = $.NSBezierPath.bezierPath;
+    if (status === 'mounted') {
+        $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(x - 0.5, 4, 8, 8)).fill;
+    } else if (status === 'unmounted') {
+        // Ring with a gap at the top.
+        icon.appendBezierPathWithArcWithCenterRadiusStartAngleEndAngleClockwise($.NSMakePoint(x + 3.5, 8), 4, 125, 415, false);
+        icon.setLineWidth(1.8);
+        icon.setLineCapStyle(1);
+        icon.stroke;
+    } else if (status === 'login') {
+        // Padlock.
+        $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(x, 3.75, 7, 5.25), 1, 1).fill;
+        icon.moveToPoint($.NSMakePoint(x + 1.5, 8.5));
+        icon.lineToPoint($.NSMakePoint(x + 1.5, 10));
+        icon.appendBezierPathWithArcWithCenterRadiusStartAngleEndAngleClockwise($.NSMakePoint(x + 3.5, 10), 2, 180, 0, true);
+        icon.lineToPoint($.NSMakePoint(x + 5.5, 8.5));
+        icon.setLineWidth(1.25);
+        icon.stroke;
+    } else if (status === 'offline') {
+        // Triangle. The round-joined stroke softens the corners.
+        icon.moveToPoint($.NSMakePoint(x + 3.5, 11.25));
+        icon.lineToPoint($.NSMakePoint(x + 7, 5.25));
+        icon.lineToPoint($.NSMakePoint(x, 5.25));
+        icon.closePath;
+        icon.fill;
+        icon.setLineWidth(1.5);
+        icon.setLineJoinStyle(1);
+        icon.stroke;
+    } else {
+        // Loading: three dots.
+        [0, 3.2, 6.4].forEach(dx =>
+            $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(x - 0.7 + dx, 7, 2, 2)).fill);
+    }
 
-    const drawPath = (points, width, filled = false) => {
-        const path = $.NSBezierPath.bezierPath;
-        path.moveToPoint($.NSMakePoint(points[0][0], points[0][1]));
-        points.slice(1).forEach(p => path.lineToPoint($.NSMakePoint(p[0], p[1])));
-        if (filled) {
-            path.closePath;
-            color('#8E8E93', 1).setFill;
-            path.fill;
-        }
-        color(filled ? '#8E8E93' : fg, filled ? 1 : 0.35).setStroke;
+    const separator = x => {
+        const line = $.NSBezierPath.bezierPath;
+        line.moveToPoint($.NSMakePoint(x, 3.5));
+        line.lineToPoint($.NSMakePoint(x, 12.5));
+        color(fg, 0.35).setStroke;
+        line.setLineWidth(0.75);
+        line.stroke;
+    };
+    // Grey job symbol; the round-joined stroke softens the corners, as on the triangle.
+    const symbol = (path, width) => {
+        path.closePath;
+        color('#8E8E93', 1).setFill;
+        color('#8E8E93', 1).setStroke;
         path.setLineWidth(width);
         path.setLineJoinStyle(1);
+        path.fill;
         path.stroke;
     };
     const count = (n, x) => label(n).drawAtPointWithAttributes($.NSMakePoint(x, (h - size(n).height) / 2), attrs);
-    if (running || waiting) drawPath([[19, 3.5], [19, 12.5]], 0.75);
-    let cursor = pad + dotSize + gap;
+    if (running || waiting) separator(19);
+    let cursor = pad + iconSize + gap;
     if (running) {
-        drawPath([[cursor, 12], [cursor + 7, 8], [cursor, 4]], 1, true);
+        const play = $.NSBezierPath.bezierPath;
+        play.moveToPoint($.NSMakePoint(cursor + 0.25, 11.75));
+        play.lineToPoint($.NSMakePoint(cursor + 6.75, 8));
+        play.lineToPoint($.NSMakePoint(cursor + 0.25, 4.25));
+        symbol(play, 1.5);
         count(running, cursor + 10);
         cursor += runningWidth;
     }
     if (running && waiting) {
-        drawPath([[cursor + 6, 3.5], [cursor + 6, 12.5]], 0.75);
+        separator(cursor + 6);
         cursor += gap;
     }
     if (waiting) {
-        drawPath([[cursor, 12.5], [cursor + 6.5, 12.5], [cursor + 6.5, 11], [cursor + 3.25, 8],
-            [cursor + 6.5, 5], [cursor + 6.5, 3.5], [cursor, 3.5], [cursor, 5], [cursor + 3.25, 8], [cursor, 11]], 0.85, true);
+        // Hourglass: an upper and a lower curved bulb that meet at the waist.
+        const mid = cursor + 3.25;
+        [1, -1].forEach(side => {
+            const at = (dx, dy) => $.NSMakePoint(mid + dx, 8 + side * dy);
+            const bulb = $.NSBezierPath.bezierPath;
+            bulb.moveToPoint(at(-2.95, 4.2));
+            bulb.lineToPoint(at(2.95, 4.2));
+            bulb.curveToPointControlPoint1ControlPoint2(at(0.3, 0), at(2.95, 1.6), at(0.3, 1.6));
+            bulb.lineToPoint(at(-0.3, 0));
+            bulb.curveToPointControlPoint1ControlPoint2(at(-2.95, 4.2), at(-0.3, 1.6), at(-2.95, 1.6));
+            symbol(bulb, 1.2);
+        });
         count(waiting, cursor + 9.5);
     }
 

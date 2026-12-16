@@ -28,11 +28,12 @@ SOCKET="$CONF_DIR/login.sock"
 LAST_SEEN="$CONF_DIR/state"   # "jobid state warned" per job, to notice changes between refreshes
 STARTING="$CONF_DIR/starting" # preset of a start in progress, shown in the menu until the job is submitted
 STOPPING="$CONF_DIR/stopping" # one file per job being stopped, shown in the menu until the stop is done
+LOADING="$CONF_DIR/loading"   # exists from when a menu login connects until it is done
 JOBS="$CONF_DIR/jobs"         # the job list from the last menu refresh
 MOUNT="$HOME/GenomeDK"
 CODE=$(command -v code || echo "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
 
-GREEN="#34C759" GREY="#8E8E93" RED="#FF3B30"
+GREY="#8E8E93" RED="#FF3B30"
 
 # Takes the menu line and the terminal message.
 settings_error() {
@@ -84,15 +85,15 @@ refresh() {
     open -g "swiftbar://refreshplugin?name=gimlet" 2>/dev/null || true
 }
 
-# Menu bar pill with a coloured dot, as SwiftBar image params for light and dark menu bars.
-# Images are drawn once per job counts and colour, then reused.
+# Menu bar pill with a status icon (mounted, unmounted, login, offline or loading), as SwiftBar image params for light and dark menu bars.
+# Images are drawn once per job counts and status, then reused until gimlet-pill.js changes.
 pill() {
-    local running=$1 pending=$2 dot=$3 file mode fg images=""
+    local running=$1 pending=$2 status=$3 file mode fg images=""
     mkdir -p "$CONF_DIR/icons"
     for mode in light dark; do
         [ $mode = light ] && fg="#1D1D1F" || fg="#FFFFFF"
-        file="$CONF_DIR/icons/jobs-$running-$pending-${dot#\#}-$mode.png"
-        [ -f "$file" ] || osascript -l JavaScript "$HERE/gimlet-pill.js" "$running" "$pending" "$dot" "$fg" "$file"
+        file="$CONF_DIR/icons/jobs-$running-$pending-$status-$mode.png"
+        [ "$file" -nt "$HERE/gimlet-pill.js" ] || osascript -l JavaScript "$HERE/gimlet-pill.js" "$running" "$pending" "$status" "$fg" "$file"
         images="$images${images:+,}$(base64 -i "$file")"
     done
     echo "image=$images"
@@ -299,11 +300,11 @@ one_at_a_time() {
     [ -n "${GIMLET_LOCKED:-}" ] || GIMLET_LOCKED=1 exec lockf -k "$CONF_DIR/$lock.lock" "$SELF" "$@"
 }
 
-# The menu when there is no job list: a red dot, then one line.
-red_menu() {
-    echo "| $(pill 0 0 "$RED")"
+# The menu when there is no job list: a pill with the given status, then one line.
+problem_menu() {
+    echo "| $(pill 0 0 "$1")"
     echo "---"
-    echo "$1"
+    echo "$2"
     mount_line no
     footer
 }
@@ -364,13 +365,21 @@ detail() {
 }
 
 menu() {
-    local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g mount_status dot
+    local jobs rows active running pending starting stopping name id state node left preset reason conn cpus mem p n c m t wn wc wm wt g mount_status
     # One menu run at a time, so two quick refreshes don't both see a change and notify twice.
     one_at_a_time menu menu
     [ "$SETTINGS" -nt "$SSH_CONFIG" ] && write_ssh_config ""
 
     if ! logged_in; then
-        red_menu "Log in to GenomeDK… | bash=\"$SELF\" param1=login param2=gui terminal=false"
+        problem_menu login "Log in to GenomeDK… | bash=\"$SELF\" param1=login param2=gui terminal=false"
+        return
+    fi
+    # Just logged in: clear the padlock before the slow job fetch. login redraws when it is done.
+    if [ -n "$(find "$LOADING" -mmin -1 2>/dev/null)" ]; then
+        echo "| $(pill 0 0 loading)"
+        echo "---"
+        echo "Logged in, loading jobs…"
+        footer
         return
     fi
     # A start or stop in progress; one older than a minute was left by a start or stop that died.
@@ -384,7 +393,7 @@ menu() {
         notify_changes "$jobs"
         write_ssh_config "$(awk -F'|' "$JOB_FIELDS"' state == "RUNNING" { print name }' <<< "$jobs")"
     else
-        red_menu "GenomeDK is not answering"
+        problem_menu offline "GenomeDK is not answering"
         return
     fi
 
@@ -396,9 +405,7 @@ menu() {
         [ -n "$id" ] && active=$((active + 1))
     done <<< "$rows"
     mount_status=$(mount_state)
-    dot=$GREY
-    case $mount_status in mounted) dot=$GREEN ;; offline) dot=$RED ;; esac
-    echo "| $(pill "$running" "$pending" "$dot")"
+    echo "| $(pill "$running" "$pending" "$mount_status")"
     echo "---"
 
     # Lines with a submenu get a harmless refresh action: SwiftBar 2.1.1 greys out
@@ -645,13 +652,22 @@ open_vscode() {
 }
 
 login() {
-    local out rc
+    local out rc watcher
     if [ "${1:-}" = gui ]; then
         one_at_a_time login login gui
+        # The connection is up seconds before ssh returns, so redraw then. Gives up if this login dies.
+        (
+            until ssh -F "$SSH_CONFIG" -O check gimlet-login; do kill -0 $$ || exit; sleep 0.3; done
+            touch "$LOADING"
+            refresh
+        ) > /dev/null 2>&1 &
+        watcher=$!
         out=$(SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$HERE/gimlet-login-askpass.sh" \
             GIMLET_LOGIN_ACCOUNT="$USERNAME@$LOGIN_HOST" \
             ssh -n -F "$SSH_CONFIG" -o BatchMode=no -o ConnectTimeout=10 -o ConnectionAttempts=1 gimlet-login true 2>&1)
         rc=$?
+        { kill "$watcher"; wait "$watcher"; } 2>/dev/null
+        rm -f "$LOADING"
         # The GUI helper terminates SSH on Cancel, before it can submit an empty answer.
         [ "$rc" = 143 ] && return 0
         [ "$rc" = 0 ] || die "could not log in to GenomeDK: $out"

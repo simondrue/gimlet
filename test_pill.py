@@ -8,7 +8,6 @@ import tempfile
 from harness import HERE, Gimlet, pill
 
 
-GREEN, GREY, RED = "#34C759", "#8E8E93", "#FF3B30"
 running = (123, "gimlet-1", "RUNNING", "cn-1", "None", "connected")
 waiting = (124, "gimlet-2", "PENDING", "", "Resources", "")
 # One job per menu group, plus the states that are easy to misplace.
@@ -34,28 +33,28 @@ with Gimlet() as gimlet:
     def job_lines(output):
         return [line.split(" | ")[0] for line in output.splitlines() if line.startswith("gimlet-")]
 
-    for jobs, mounted, counts, color in (
-        ([], False, "0 0", GREY),
-        ([], True, "0 0", GREEN),
-        ([running], False, "1 0", GREY),
-        ([waiting], False, "0 1", GREY),
-        ([waiting], True, "0 1", GREEN),
-        ([running, waiting], True, "1 1", GREEN),
+    for jobs, mounted, counts, status in (
+        ([], False, "0 0", "unmounted"),
+        ([], True, "0 0", "mounted"),
+        ([running], False, "1 0", "unmounted"),
+        ([waiting], False, "0 1", "unmounted"),
+        ([waiting], True, "0 1", "mounted"),
+        ([running, waiting], True, "1 1", "mounted"),
     ):
         output = menu(jobs=jobs, mounted=mounted)
-        assert pill(output) == counts + " " + color, pill(output)
+        assert pill(output) == counts + " " + status, pill(output)
         assert gimlet.calls("probe") == ["probe"] * mounted  # The pill and menu share one mount check.
 
     output = menu(jobs=[running], mounted=True, health="error", unmount="no")
-    assert pill(output) == "1 0 " + RED, pill(output)
+    assert pill(output) == "1 0 offline", pill(output)
 
-    for options, message in ((dict(connected=False), "param1=login param2=gui"),
-                             (dict(squeue="no"), "GenomeDK is not answering")):
+    for options, status, message in ((dict(connected=False), "login", "param1=login param2=gui"),
+                                    (dict(squeue="no"), "offline", "GenomeDK is not answering")):
         output = menu(jobs=[running], mounted=True, **options)
-        assert pill(output) == "0 0 " + RED and message in output, output
+        assert pill(output) == "0 0 " + status and message in output, output
 
     output = menu(jobs=every_group)
-    assert pill(output) == "3 3 " + GREY, pill(output)
+    assert pill(output) == "3 3 unmounted", pill(output)
     assert job_lines(output) == [
         "gimlet-1 · 🍸 Sipping…", "gimlet-2 · ⏳ Waiting", "gimlet-3 · 💤 Unused tab (7m)", "gimlet-4 · ⏳ Waiting",
         "gimlet-5 · ⏳ Waiting", "gimlet-6 · ⏸ Paused", "gimlet-7 · 🧾 Closing tab…"], output
@@ -65,12 +64,12 @@ with Gimlet() as gimlet:
     menu(jobs=[running, (130, "gimlet-3", "RUNNING", "cn-3", "None", "idle 7")])
     (stopping / "123").touch()
     output = menu(squeue="no")
-    assert pill(output) == "1 0 " + GREY and "Yes, stop 1 job " in output, output
+    assert pill(output) == "1 0 unmounted" and "Yes, stop 1 job " in output, output
     assert job_lines(output) == ["gimlet-1 · 🧾 Closing tab…", "gimlet-3 · 💤 Unused tab (7m)"], output
 
     starting.write_text("single")
     output = menu(squeue="no")
-    assert pill(output) == "1 1 " + GREY and "Yes, stop 1 job " in output, output
+    assert pill(output) == "1 1 unmounted" and "Yes, stop 1 job " in output, output
     assert job_lines(output)[-1] == "gimlet-2 · ⏳ Waiting", output  # The lowest free slot.
     assert "Start new job (after" in output
     # Nothing to cancel yet, so the placeholder has no submenu.
@@ -101,7 +100,7 @@ with Gimlet() as gimlet:
         ("RUNNING", "connected", "1 0", 0),
     ):
         result = gimlet.run("menu", jobs=[(123, "gimlet-1", state, "cn-1", "None", status)])
-        assert result.returncode == 0 and pill(result.stdout) == counts + " " + GREY, result
+        assert result.returncode == 0 and pill(result.stdout) == counts + " unmounted", result
         poured = [call for call in gimlet.calls("notify") if "poured" in call]
         assert len(poured) == notified, (state, status, poured)
 
@@ -111,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="gimlet-pill-") as directory:
         for active, pending in ((0, 0), (2, 0), (0, 1), (2, 1), (12, 10)):
             png = Path(directory) / f"{active}-{pending}.png"
             subprocess.run(["osascript", "-l", "JavaScript", str(HERE / "gimlet-pill.js"),
-                            str(active), str(pending), GREEN, fg, str(png)],
+                            str(active), str(pending), "mounted", fg, str(png)],
                            check=True, capture_output=True, timeout=10)
             width, height = struct.unpack(">II", png.read_bytes()[16:24])
             assert height == 32 and (width == 32 if active == pending == 0 else width > 32)
@@ -119,4 +118,4 @@ with tempfile.TemporaryDirectory(prefix="gimlet-pill-") as directory:
         assert widths[2, 1] > max(widths[2, 0], widths[0, 1])
         assert widths[12, 10] > widths[2, 1]
 
-print("Pill checks passed: mount/connection colors, counts, job groups, and light/dark rendering.")
+print("Pill checks passed: mount/connection status, counts, job groups, and light/dark rendering.")
