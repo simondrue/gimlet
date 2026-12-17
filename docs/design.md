@@ -17,12 +17,12 @@ gimlet is a macOS menu bar tool that starts, shows and stops these jobs, and let
 
 ## Menu bar icon
 
-A pill with a mount/connection status icon and filled grey play/hourglass symbols for running/waiting job counts (drawn by `gimlet-pill.js`). Zero counts and their symbols are hidden. Subtle separators divide the status icon and each visible job group. With no counts, the outline is circular. Light/dark variants keep the same grey symbols and use dark/light numbers.
+A pill with a mount/connection status icon and filled grey play/hourglass symbols for running/waiting job counts (drawn by `gimlet-pill.js`). Zero counts and their symbols are hidden. Subtle separators divide the status icon and each visible job group. With no counts, the outline is circular, except around the wider folder icons. Light/dark variants keep the same grey symbols and use dark/light numbers and check.
 
 | Icon | Meaning |
 |---|---|
-| grey dot | GenomeDK mounted and responding |
-| open amber ring | GenomeDK unmounted |
+| grey folder + check | GenomeDK mounted and responding |
+| grey folder + open amber ring | GenomeDK unmounted |
 | three grey dots | just logged in, loading jobs |
 | amber padlock | logged out (needs a 2FA login) |
 | red triangle | something is wrong: GenomeDK not answering, or dead mount could not be reset |

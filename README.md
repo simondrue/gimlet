@@ -4,7 +4,7 @@ A Mac menu bar tool for running VS Code on GenomeDK compute nodes instead of the
 
 On GenomeDK, VS Code Remote-SSH sessions must not run on the shared login node; they belong on a compute node with its own CPUs and memory. Doing that by hand means starting a Slurm job, finding which node it landed on, and pointing ssh at it — and forgotten jobs keep running and take up resources. gimlet does this from the menu bar: pick a job size, wait for it to start, and open VS Code directly on the compute node. It shows your jobs at a glance and lets you stop them with one click.
 
-- The icon is a grey dot when all is well, an open amber ring when GenomeDK is unmounted, an amber padlock when you need to log in, and a red triangle when something is wrong (open the menu to see what). Play and hourglass symbols count running and waiting jobs.
+- The icon is a folder with a check mark when all is well, a folder with an open amber ring when GenomeDK is unmounted, an amber padlock when you need to log in, and a red triangle when something is wrong (open the menu to see what). Play and hourglass symbols count running and waiting jobs.
 - Each job gets a stable ssh host name, `gimlet-1`, `gimlet-2`, … which any VS Code window can connect to.
 - A job ends itself after 60 minutes with no VS Code connected, or when it hits its time limit. You can also stop it from the menu bar.
 
